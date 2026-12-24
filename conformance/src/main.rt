@@ -1,0 +1,156 @@
+// Copyright 2026 The coral contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Runs coral on `expected.txt`, what another program makes of the same colors, and on the standard's examples, if a file of
+//! them is given. It prints the largest difference of each kind, and fails if one is over its bound.
+
+#![dialect(Rust)]
+
+use coral::{Color, Hue, Mix, Space};
+use std::env;
+use std::fs;
+use std::process::ExitCode;
+
+/// How far a component may be from the expected one, for a component that goes from 0 to 1.
+const BOUND: f64 = 1e-9;
+/// The curve of A98 is steep at 0, and makes a rounding of the last bit there as large as 1e-7: both have to be under this.
+const NOTHING: f64 = 1e-6;
+/// Where chroma or saturation is under this, a hue is that of rounding.
+const COLORLESS: f64 = 0.001;
+/// How far from the picture's sRGB form, which has two to four digits, an example of the standard may be.
+const DRAWN: f64 = 0.006;
+
+struct Worst {
+    name: String,
+    size: f64,
+    cases: usize,
+    over: usize,
+}
+
+impl Worst {
+    fn new(name: &str) -> Worst {
+        Worst { name: name.to_string(), size: 0.0, cases: 0, over: 0 }
+    }
+
+    fn add(&mut self, size: f64, bound: f64, line: &str) {
+        self.cases += 1;
+        if size > self.size {
+            self.size = size;
+        }
+        if !(size <= bound) {
+            self.over += 1;
+            if self.over <= 5 {
+                println!("{}: {size:e} off: {line}", self.name);
+            }
+        }
+    }
+
+    fn print(&self) {
+        println!("{}: {} cases, largest difference {:e}, {} over the bound", self.name, self.cases, self.size, self.over);
+    }
+}
+
+fn number(fields: &[&str], at: usize) -> f64 {
+    fields[at].parse::<f64>().expect("a number")
+}
+
+fn three(fields: &[&str], at: usize) -> [f64; 3] {
+    [number(fields, at), number(fields, at + 1), number(fields, at + 2)]
+}
+
+fn space(fields: &[&str], at: usize) -> Space {
+    Space::named(fields[at]).expect("a space")
+}
+
+/// How far `mine` is from `theirs`, as a part of what a component goes to.
+fn distance(space: Space, mine: [f64; 4], theirs: [f64; 3]) -> f64 {
+    let whole = match space {
+        Space::Lab | Space::Lch => 100.0,
+        _ => 1.0,
+    };
+    let is_colorless = match space {
+        Space::Hsl => theirs[1].abs() < COLORLESS,
+        Space::Hwb => 1.0 - theirs[1] - theirs[2] < COLORLESS,
+        Space::Lch => theirs[1] < COLORLESS * whole,
+        Space::Oklch => theirs[1] < COLORLESS,
+        _ => false,
+    };
+    let mut most = 0.0f64;
+    for i in 0..3 {
+        let d = (mine[i] - theirs[i]).abs();
+        let d = if space.hue_index() == Some(i) {
+            // On the circle, as a part of it.
+            if is_colorless { 0.0 } else { d.min(360.0 - d).abs() / 360.0 }
+        } else if space == Space::A98Rgb && mine[i].abs() < NOTHING && theirs[i].abs() < NOTHING {
+            0.0
+        } else {
+            d / whole
+        };
+        most = most.max(d);
+    }
+    most
+}
+
+fn main() -> ExitCode {
+    let mut conversions: Vec<Worst> = Vec::new();
+    let mut mapping = Worst::new("mapping");
+    let mut mixing = Worst::new("mixing");
+    let text = fs::read_to_string("expected.txt").expect("expected.txt");
+    for line in text.lines() {
+        let fields: Vec<&str> = line.split(' ').collect();
+        match fields[0] {
+            "convert" => {
+                let to = space(&fields, 5);
+                let mine = Color::new(space(&fields, 1), three(&fields, 2)).to(to).values();
+                let name = format!("into {}", to.name());
+                let at = match conversions.iter().position(|worst| worst.name == name) {
+                    Some(at) => at,
+                    None => {
+                        conversions.push(Worst::new(&name));
+                        conversions.len() - 1
+                    }
+                };
+                conversions[at].add(distance(to, mine, three(&fields, 6)), BOUND, line);
+            }
+            "map" => {
+                let to = space(&fields, 5);
+                let mine = Color::new(space(&fields, 1), three(&fields, 2)).mapped_to(to);
+                assert!(mine.is_in_gamut(to), "not in gamut: {line}");
+                mapping.add(distance(to, mine.values(), three(&fields, 6)), BOUND, line);
+            }
+            "mix" => {
+                let space = space(&fields, 1);
+                let hue = Hue::named(fields[2]).expect("a way round");
+                let from = Color::new(space, three(&fields, 3)).with_alpha(number(&fields, 6));
+                let to = Color::new(space, three(&fields, 7)).with_alpha(number(&fields, 10));
+                let mine = Mix::new(from, to, space, hue).at(number(&fields, 11)).values();
+                let alpha = (mine[3] - number(&fields, 15)).abs();
+                mixing.add(distance(space, mine, three(&fields, 12)).max(alpha), BOUND, line);
+            }
+            other => panic!("expected.txt: no such line: {other}"),
+        }
+    }
+    let mut all = conversions;
+    all.push(mapping);
+    all.push(mixing);
+    if let Some(path) = env::args().nth(1) {
+        let mut examples = Worst::new("examples of the standard");
+        for line in fs::read_to_string(&path).expect("the examples").lines() {
+            let (text, drawn) = line.split_once('\t').expect("two colors");
+            let mine = Color::parse(text).expect(text).mapped_to(Space::Srgb).values();
+            let theirs = Color::parse(drawn).expect(drawn).mapped_to(Space::Srgb).values();
+            let mut most = 0.0f64;
+            for i in 0..4 {
+                most = most.max((mine[i] - theirs[i]).abs());
+            }
+            examples.add(most, DRAWN, line);
+        }
+        all.push(examples);
+    }
+    let mut is_right = true;
+    for worst in all.iter() {
+        worst.print();
+        is_right = is_right && worst.over == 0 && worst.cases > 0;
+    }
+    if is_right { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}

@@ -1,0 +1,81 @@
+// Copyright 2026 The coral contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Gamut mapping: CSS Color 4, section 13.2, "Binary Search Gamut Mapping with Local MINDE".
+
+use crate::Space;
+use crate::convert::convert;
+use crate::real::{Real, Reals, between, real};
+
+/// How far outside 0 to 1 a channel may lie, by the noise of a conversion: 2⁻²⁰.
+const SLACK: f64 = 0.00000095367431640625;
+
+/// A difference in Oklab that is just noticeable, and how closely the search comes to it.
+const NOTICEABLE: f64 = 0.02;
+const CLOSE: f64 = 0.0001;
+
+/// Whether RGB channels are from 0 to 1.
+pub(crate) fn is_inside(v: Reals) -> bool {
+    is_channel(v[0]) && is_channel(v[1]) && is_channel(v[2])
+}
+
+fn is_channel(v: Real) -> bool {
+    v >= real(-SLACK) && v <= real(1.0 + SLACK)
+}
+
+fn clipped(v: Reals) -> Reals {
+    [between(v[0], 0.0, 1.0), between(v[1], 0.0, 1.0), between(v[2], 0.0, 1.0)]
+}
+
+/// How far apart in Oklab channels of `rgb` and a color in Oklch are.
+fn difference(rgb: Space, channels: Reals, oklch: Reals) -> Real {
+    let (a, b) = (convert(rgb, channels, Space::Oklab), convert(Space::Oklch, oklch, Space::Oklab));
+    let (x, y, z) = (a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    (x * x + y * y + z * z).sqrt()
+}
+
+/// `v` of the space `from` as channels of the space `rgb`, each from 0 to 1.
+pub(crate) fn mapped(from: Space, v: Reals, rgb: Space) -> Reals {
+    let direct = convert(from, v, rgb);
+    if is_inside(direct) {
+        return clipped(direct);
+    }
+    let [lightness, chroma, hue] = convert(from, v, Space::Oklch);
+    if lightness >= real(1.0) {
+        return [real(1.0); 3];
+    }
+    if lightness <= real(0.0) {
+        return [real(0.0); 3];
+    }
+    let mut clip = clipped(direct);
+    if difference(rgb, clip, [lightness, chroma, hue]) < real(NOTICEABLE) {
+        return clip;
+    }
+    let (mut least, mut most) = (real(0.0), chroma);
+    let mut is_least_inside = true;
+    // 64 halvings are more than the largest chroma takes.
+    for _ in 0..64 {
+        if !(most - least > real(CLOSE)) {
+            break;
+        }
+        let middle = (least + most) / real(2.0);
+        let current = [lightness, middle, hue];
+        let channels = convert(Space::Oklch, current, rgb);
+        if is_least_inside && is_inside(channels) {
+            least = middle;
+            continue;
+        }
+        clip = clipped(channels);
+        let error = difference(rgb, clip, current);
+        if error < real(NOTICEABLE) {
+            if real(NOTICEABLE) - error < real(CLOSE) {
+                break;
+            }
+            is_least_inside = false;
+            least = middle;
+        } else {
+            most = middle;
+        }
+    }
+    clip
+}

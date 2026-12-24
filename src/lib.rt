@@ -1,0 +1,26 @@
+// Copyright 2026 The coral contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Colors: the spaces they are given in, conversion between them, gamut mapping, mixing, and CSS text, as CSS Color
+//! Module Level 4 defines them. Every function ends and does not panic, and no component is ever a NaN.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod color;
+mod convert;
+pub mod css;
+mod gamut;
+mod mix;
+mod names;
+mod real;
+mod space;
+mod write;
+
+pub use color::Color;
+pub use css::ColorError;
+pub use mix::{Hue, Mix};
+pub use space::Space;
+
+#[cfg(test)]
+mod tests;

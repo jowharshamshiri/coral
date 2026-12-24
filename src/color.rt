@@ -1,0 +1,181 @@
+// Copyright 2026 The coral contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! A color: its space, components and alpha.
+
+use core::num::casts::FloatCast;
+
+use crate::Space;
+use crate::convert::convert;
+use crate::gamut;
+use crate::names::NAMES;
+use crate::real::{Real, Reals, Triple, between, held, held_each, real, reals, turned};
+
+/// The bit of `missing` for alpha. Those of the components are 1, 2 and 4.
+pub(crate) const ALPHA: u8 = 8;
+
+/// A color in one of the spaces, with an alpha from 0, transparent, to 1, opaque.
+///
+/// A component can be "none", as CSS has it: one that says nothing, such as the hue of a gray. Mixing takes it from the
+/// other color; everything else reads it as 0.
+///
+/// Two colors are `==` if every function gives the same for both: the same space, components, alpha and "none"s, and both
+/// written as `rgb()` or neither. So red in two spaces is not equal. To ask whether two colors look the same, compare
+/// `to_rgb8()` of both.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Color {
+    space: Space,
+    /// 0 where missing.
+    components: Triple,
+    alpha: f64,
+    /// Which are "none", by bits.
+    missing: u8,
+    /// Whether CSS writes it as `rgb()`.
+    is_legacy: bool,
+}
+
+impl Color {
+    /// An opaque color. A NaN is taken as 0, a size over 10¹⁵ as 10¹⁵, and a hue is brought to 0 to 360 degrees.
+    pub fn new(space: Space, components: [f64; 3]) -> Color {
+        Color::made(space, reals(components), real(1.0), 0)
+    }
+
+    /// An opaque sRGB color of three bytes.
+    pub fn rgb8(red: u8, green: u8, blue: u8) -> Color {
+        let channels = [of_byte(red), of_byte(green), of_byte(blue)];
+        Color::made(Space::Srgb, channels, real(1.0), 0).as_legacy()
+    }
+
+    /// The color of one of CSS's 148 names, or `transparent`, in upper or lower case.
+    pub fn named(name: &str) -> Option<Color> {
+        for (known, [red, green, blue]) in NAMES.iter() {
+            if name.eq_ignore_ascii_case(known) {
+                return Some(Color::rgb8(*red, *green, *blue));
+            }
+        }
+        if name.eq_ignore_ascii_case("transparent") { Some(Color::rgb8(0, 0, 0).with_alpha(0.0)) } else { None }
+    }
+
+    /// The color with its numbers in order: every color is made here.
+    pub(crate) fn made(space: Space, components: Reals, alpha: Real, missing: u8) -> Color {
+        let mut c = components;
+        match space.hue_index() {
+            Some(0) => c[0] = turned(c[0]),
+            Some(_) => c[2] = turned(c[2]),
+            None => {}
+        }
+        let kept = |bit: u8, v: f64| if missing & bit != 0 { 0.0 } else { v };
+        let [c0, c1, c2] = held_each(c);
+        Color {
+            space,
+            components: [kept(1, c0), kept(2, c1), kept(4, c2)],
+            alpha: kept(ALPHA, held(between(alpha, 0.0, 1.0))),
+            missing,
+            is_legacy: false,
+        }
+    }
+
+    /// The color with another alpha, held from 0 to 1.
+    pub fn with_alpha(self, alpha: f64) -> Color {
+        Color { alpha: held(between(real(alpha), 0.0, 1.0)), missing: self.missing & 7, ..self }
+    }
+
+    /// The color with a component, 0 to 2, or alpha, 3, made "none". Another number changes nothing.
+    pub fn without(self, component: usize) -> Color {
+        let bit = match component {
+            0 => 1,
+            1 => 2,
+            2 => 4,
+            3 => ALPHA,
+            _ => return self,
+        };
+        Color::made(self.space, reals(self.components), real(self.alpha), self.missing | bit)
+    }
+
+    pub fn space(self) -> Space {
+        self.space
+    }
+
+    /// The components, `None` for those that are "none".
+    pub fn components(self) -> [Option<f64>; 3] {
+        let kept = |bit: u8, v: f64| if self.missing & bit != 0 { None } else { Some(v) };
+        [kept(1, self.components[0]), kept(2, self.components[1]), kept(4, self.components[2])]
+    }
+
+    /// The components and alpha, 0 for those that are "none".
+    pub fn values(self) -> [f64; 4]
+        ensures { specs.AreNumbers result }
+    {
+        let c = self.components;
+        [held(real(c[0])), held(real(c[1])), held(real(c[2])), held(real(self.alpha))]
+    }
+
+    pub(crate) fn reals(self) -> Reals {
+        reals(self.components)
+    }
+
+    pub(crate) fn missing(self) -> u8 {
+        self.missing
+    }
+
+    pub(crate) fn alpha(self) -> f64 {
+        self.alpha
+    }
+
+    /// The same color in another space, whether or not that can show it. What is "none" is read as 0.
+    pub fn to(self, space: Space) -> Color {
+        let color = Color::made(space, convert(self.space, self.reals(), space), real(self.alpha), 0);
+        color.legacy_if(self.is_legacy)
+    }
+
+    /// Whether `space` can show the color: whether its channels, or for HSL and HWB those of sRGB, are from 0 to 1. They
+    /// may lie 2⁻²⁰ outside, for the noise of a conversion. Always true for a space without bounds: XYZ, Lab, LCH, Oklab
+    /// and Oklch.
+    pub fn is_in_gamut(self, space: Space) -> bool {
+        match space.bounds() {
+            Some(rgb) => gamut::is_inside(convert(self.space, self.reals(), rgb)),
+            None => true,
+        }
+    }
+
+    /// The color in `space`, or if that cannot show it, one near it that it can: of the same lightness and hue in Oklch, and
+    /// less chroma (CSS Color 4, section 13.2). For a space without bounds the same as `to`.
+    pub fn mapped_to(self, space: Space) -> Color {
+        let Some(rgb) = space.bounds() else { return self.to(space) };
+        if space != rgb && self.is_in_gamut(space) {
+            // No channel is to be cut, and a gray keeps the hue it was given.
+            return self.to(space);
+        }
+        let channels = gamut::mapped(self.space, self.reals(), rgb);
+        Color::made(space, convert(rgb, channels, space), real(self.alpha), 0).legacy_if(self.is_legacy)
+    }
+
+    /// Red, green, blue and alpha as bytes, mapped to sRGB. The colors are not multiplied by alpha.
+    pub fn to_rgb8(self) -> [u8; 4] {
+        let c = gamut::mapped(self.space, self.reals(), Space::Srgb);
+        [to_byte(c[0]), to_byte(c[1]), to_byte(c[2]), to_byte(real(self.alpha))]
+    }
+
+    /// Whether CSS writes the color as `rgb()`: it was given as bytes, a name, a hex code, `rgb()`, `hsl()` or `hwb()`.
+    pub fn is_legacy(self) -> bool {
+        self.is_legacy
+    }
+
+    /// The color as one that CSS writes as `rgb()`, if it is in sRGB, HSL or HWB and has no "none"; else unchanged.
+    pub fn as_legacy(self) -> Color {
+        self.legacy_if(true)
+    }
+
+    fn legacy_if(self, wanted: bool) -> Color {
+        if wanted && self.missing == 0 && self.space.may_be_legacy() { Color { is_legacy: true, ..self } } else { self }
+    }
+}
+
+fn of_byte(byte: u8) -> Real {
+    let number: Real = byte.cast();
+    number / real(255.0)
+}
+
+fn to_byte(v: Real) -> u8 {
+    (between(v, 0.0, 1.0) * real(255.0)).round().cast()
+}

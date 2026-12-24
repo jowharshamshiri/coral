@@ -1,0 +1,68 @@
+// Copyright 2026 The coral contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! A crate that proves of itself that it does nothing but allocate (`specs/Allows.antt`), and calls all of coral. Its proof
+//! fails if coral does not say the same of its own functions.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use coral::css::{Component, Function, Syntax};
+use coral::{Color, ColorError, Hue, Mix, Space};
+
+// The two examples of README.md.
+
+/// 256 colors from orange to a deep blue, as bytes for a screen: even to the eye, since they are mixed in Oklab.
+pub fn gradient() -> Vec<[u8; 4]> {
+    let orange = Color::rgb8(255, 140, 0);
+    let blue = Color::new(Space::Oklch, [0.4, 0.15, 260.0]);
+    let mix = Mix::new(orange, blue, Space::Oklab, Hue::Shorter);
+    let mut colors = Vec::new();
+    for i in 0..=255u8 {
+        colors.push(mix.at(i as f64 / 255.0).to_rgb8());
+    }
+    colors
+}
+
+/// `text` as a see-through color for a style sheet: "#ff8c00" gives "rgba(255, 140, 0, 0.6)".
+pub fn faded(text: &str) -> Result<String, ColorError> {
+    let color = Color::parse(text)?;
+    Ok(color.with_alpha(0.6).to_string())
+}
+
+pub fn made(text: &str) -> Color {
+    let color = match Color::named(text) {
+        Some(color) => color,
+        None => Color::new(Space::Lch, [50.0, 30.0, 40.0]),
+    };
+    let other = Color::rgb8(1, 2, 3).with_alpha(0.5).without(1);
+    if color == other { color.to(Space::Oklab) } else { other.carried_to(Space::Oklch).as_legacy() }
+}
+
+pub fn shown(color: Color, name: &str) -> ([f64; 4], [Option<f64>; 3], bool) {
+    let space = match Space::named(name) {
+        Some(space) => space,
+        None => color.space(),
+    };
+    let has_hue = space.hue_index().is_some() || Hue::named(space.name()).is_some();
+    let is_fine = color.is_in_gamut(space) || color.is_legacy() || has_hue;
+    (color.mapped_to(space).values(), color.components(), is_fine)
+}
+
+pub fn read(text: &str) -> Result<Color, Option<usize>> {
+    match Color::parse(text) {
+        Ok(color) => Ok(color),
+        Err(error) => Err(error.position()),
+    }
+}
+
+pub fn from_tokens(text: &str) -> Result<Color, ColorError> {
+    let first: Color = text.parse()?;
+    let values = first.values();
+    let arguments = [Component::Number(values[0]), Component::Percentage(values[1]), Component::Missing];
+    Color::from_css(Function::Color(Space::DisplayP3), arguments, None, Syntax::Relative)
+}
+
+pub fn written(color: Color) -> String {
+    format!("{color}")
+}

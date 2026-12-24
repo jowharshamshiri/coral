@@ -1,0 +1,13 @@
+-- Copyright 2026 The coral contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What is promised of the numbers that a color gives.
+from Rattle.core.specs.Numbers.F64 use NotNan
+from RattleIeee.Float use Float
+from std.List use List, [], ◌∷◌
+from RattleGenerated.Prelude use ⊤
+
+-- None of them is a NaN.
+abbrev pub AreNumbers : List Float → Type 0
+AreNumbers [] = ⊤
+AreNumbers (x ∷ xs) = NotNan x × AreNumbers xs

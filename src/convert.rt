@@ -1,0 +1,367 @@
+// Copyright 2026 The coral contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// This software or document includes material copied from or derived from CSS Color Module Level 4,
+// https://www.w3.org/TR/2026/CRD-css-color-4-20261217/. Copyright © 2026 World Wide Web Consortium.
+// https://www.w3.org/copyright/software-license-2023/ (its text is in NOTICE)
+
+//! The components of a color in one space as those in another, by way of CIE XYZ (CSS Color 4, sections 9 to 11, and its
+//! sample code). The matrices and constants are the module's, as decimals.
+
+use crate::Space;
+use crate::real::{Real, Reals, Triple, cube_root, power, real, turned};
+
+type Matrix = [Triple; 3];
+
+const SRGB_TO_XYZ: Matrix = [
+    [0.4123907992659595, 0.35758433938387796, 0.1804807884018343],
+    [0.21263900587151036, 0.7151686787677559, 0.07219231536073371],
+    [0.01933081871559185, 0.11919477979462599, 0.9505321522496606],
+];
+const XYZ_TO_SRGB: Matrix = [
+    [3.2409699419045213, -1.5373831775700935, -0.4986107602930033],
+    [-0.9692436362808798, 1.8759675015077206, 0.04155505740717561],
+    [0.05563007969699361, -0.20397695888897657, 1.0569715142428786],
+];
+const P3_TO_XYZ: Matrix = [
+    [0.48657094864821626, 0.26566769316909294, 0.1982172852343625],
+    [0.22897456406974884, 0.6917385218365062, 0.079286914093745],
+    [0.0, 0.045113381858902575, 1.0439443689009757],
+];
+const XYZ_TO_P3: Matrix = [
+    [2.4934969119414245, -0.9313836179191236, -0.40271078445071684],
+    [-0.829488969561575, 1.7626640603183468, 0.02362468584194359],
+    [0.035845830243784335, -0.07617238926804171, 0.9568845240076873],
+];
+const PROPHOTO_TO_XYZ_D50: Matrix = [
+    [0.7977666449006423, 0.13518129740053308, 0.0313477341283922],
+    [0.2880748288194013, 0.711835234241873, 0.00008993693872564],
+    [0.0, 0.0, 0.8251046025104602],
+];
+const XYZ_D50_TO_PROPHOTO: Matrix = [
+    [1.3457868816471583, -0.25557208737979464, -0.05110186497554526],
+    [-0.5446307051249019, 1.5082477428451468, 0.02052744743642139],
+    [0.0, 0.0, 1.2119675456389452],
+];
+const A98_TO_XYZ: Matrix = [
+    [0.5766690429101308, 0.18555823790654627, 0.18822864623499472],
+    [0.29734497525053616, 0.627363566255466, 0.07529145849399789],
+    [0.027031361386412378, 0.07068885253582714, 0.9913375368376389],
+];
+const XYZ_TO_A98: Matrix = [
+    [2.041587903810746, -0.5650069742788596, -0.3447313507783295],
+    [-0.9692436362808798, 1.8759675015077206, 0.04155505740717561],
+    [0.013444280632031024, -0.11836239223101824, 1.0151749943912054],
+];
+const REC2020_TO_XYZ: Matrix = [
+    [0.6369580483012913, 0.14461690358620838, 0.16888097516417205],
+    [0.26270021201126703, 0.677998071518871, 0.059301716469861945],
+    [0.0, 0.028072693049087508, 1.0609850577107909],
+];
+const XYZ_TO_REC2020: Matrix = [
+    [1.7166511879712676, -0.3556707837763924, -0.2533662813736598],
+    [-0.666684351832489, 1.616481236634939, 0.01576854581391113],
+    [0.017639857445310915, -0.042770613257808655, 0.942103121235474],
+];
+// Between the white points D65 and D50, by Bradford's method.
+const D65_TO_D50: Matrix = [
+    [1.0479297925449969, 0.02294687060160965, -0.05019226628920524],
+    [0.02962780877005599, 0.9904344267538799, -0.01707379906341883],
+    [-0.0092430406462045, 0.01505519149029815, 0.7518742814281371],
+];
+const D50_TO_D65: Matrix = [
+    [0.955473421488075, -0.02309845494876471, 0.06325924320057072],
+    [-0.0283697093338637, 1.0099953980813041, 0.02104144119191732],
+    [0.012314014864482, -0.02050764929889896, 1.330365926242124],
+];
+const XYZ_TO_LMS: Matrix = [
+    [0.819022437996703, 0.3619062600528904, -0.1288737815209879],
+    [0.0329836539323885, 0.9292868615863434, 0.0361446663506424],
+    [0.0481771893596242, 0.2642395317527308, 0.6335478284694309],
+];
+const LMS_TO_OKLAB: Matrix = [
+    [0.210454268309314, 0.7936177747023054, -0.0040720430116193],
+    [1.9779985324311684, -2.42859224204858, 0.450593709617411],
+    [0.0259040424655478, 0.7827717124575296, -0.8086757549230774],
+];
+const OKLAB_TO_LMS: Matrix = [
+    [1.0, 0.3963377773761749, 0.2158037573099136],
+    [1.0, -0.1055613458156586, -0.0638541728258133],
+    [1.0, -0.0894841775298119, -1.2914855480194092],
+];
+const LMS_TO_XYZ: Matrix = [
+    [1.2268798758459243, -0.5578149944602171, 0.2813910456659647],
+    [-0.0405757452148008, 1.112286803280317, -0.0717110580655164],
+    [-0.0763729366746601, -0.4214933324022432, 1.5869240198367816],
+];
+
+/// The D50 white point, whose chromaticity is 0.3457, 0.3585.
+const D50_WHITE: Triple = [0.9642956764295676, 1.0, 0.8251046025104602];
+
+/// The constants ε and κ of CIE Lab, 216/24389 and 24389/27.
+const LAB_EPSILON: f64 = 0.008856451679035631;
+const LAB_KAPPA: f64 = 903.2962962962963;
+
+/// The largest saturation that is the noise of a conversion: the color is a gray, and has no hue.
+pub(crate) const HSL_NOISE: f64 = 0.00001;
+
+fn apply(m: &Matrix, v: Reals) -> Reals {
+    [row(m[0], v), row(m[1], v), row(m[2], v)]
+}
+
+fn row(m: Triple, v: Reals) -> Real {
+    real(m[0]) * v[0] + real(m[1]) * v[1] + real(m[2]) * v[2]
+}
+
+/// How an RGB space turns light into numbers. Each curve goes on below 0 as its mirror image.
+#[derive(Clone, Copy)]
+enum Curve {
+    /// Display P3 has it, too.
+    Srgb,
+    A98,
+    Prophoto,
+    Rec2020,
+}
+
+/// The light of a channel.
+fn light(curve: Curve, v: Real) -> Real {
+    let size = v.abs();
+    let light = match curve {
+        Curve::Srgb => {
+            if size <= real(0.04045) {
+                size / real(12.92)
+            } else {
+                power((size + real(0.055)) / real(1.055), 2.4)
+            }
+        }
+        // 563/256
+        Curve::A98 => power(size, 2.19921875),
+        Curve::Prophoto => {
+            if size <= real(0.03125) { size / real(16.0) } else { power(size, 1.8) }
+        }
+        Curve::Rec2020 => power(size, 2.4),
+    };
+    if v < real(0.0) { -light } else { light }
+}
+
+/// The channel of a light.
+fn channel(curve: Curve, v: Real) -> Real {
+    let size = v.abs();
+    let channel = match curve {
+        Curve::Srgb => {
+            if size > real(0.0031308) {
+                real(1.055) * power(size, 0.4166666666666667) - real(0.055)
+            } else {
+                real(12.92) * size
+            }
+        }
+        // 256/563
+        Curve::A98 => power(size, 0.45470692717584367),
+        Curve::Prophoto => {
+            if size >= real(0.001953125) { power(size, 0.5555555555555556) } else { real(16.0) * size }
+        }
+        Curve::Rec2020 => power(size, 0.4166666666666667),
+    };
+    if v < real(0.0) { -channel } else { channel }
+}
+
+fn lights(curve: Curve, v: Reals) -> Reals {
+    [light(curve, v[0]), light(curve, v[1]), light(curve, v[2])]
+}
+
+fn channels(curve: Curve, v: Reals) -> Reals {
+    [channel(curve, v[0]), channel(curve, v[1]), channel(curve, v[2])]
+}
+
+fn cube(v: Real) -> Real {
+    v * v * v
+}
+
+fn lab_to_xyz_d50(v: Reals) -> Reals {
+    let f1 = (v[0] + real(16.0)) / real(116.0);
+    let f0 = v[1] / real(500.0) + f1;
+    let f2 = f1 - v[2] / real(200.0);
+    let x = if cube(f0) > real(LAB_EPSILON) { cube(f0) } else { (real(116.0) * f0 - real(16.0)) / real(LAB_KAPPA) };
+    let y = if v[0] > real(8.0) { cube(f1) } else { v[0] / real(LAB_KAPPA) };
+    let z = if cube(f2) > real(LAB_EPSILON) { cube(f2) } else { (real(116.0) * f2 - real(16.0)) / real(LAB_KAPPA) };
+    [x * real(D50_WHITE[0]), y, z * real(D50_WHITE[2])]
+}
+
+fn xyz_d50_to_lab(v: Reals) -> Reals {
+    let f0 = lab_curve(v[0] / real(D50_WHITE[0]));
+    let f1 = lab_curve(v[1]);
+    let f2 = lab_curve(v[2] / real(D50_WHITE[2]));
+    [real(116.0) * f1 - real(16.0), real(500.0) * (f0 - f1), real(200.0) * (f1 - f2)]
+}
+
+fn lab_curve(v: Real) -> Real {
+    if v > real(LAB_EPSILON) { cube_root(v) } else { (real(LAB_KAPPA) * v + real(16.0)) / real(116.0) }
+}
+
+fn oklab_to_xyz(v: Reals) -> Reals {
+    let lms = apply(&OKLAB_TO_LMS, v);
+    apply(&LMS_TO_XYZ, [cube(lms[0]), cube(lms[1]), cube(lms[2])])
+}
+
+fn xyz_to_oklab(v: Reals) -> Reals {
+    let lms = apply(&XYZ_TO_LMS, v);
+    apply(&LMS_TO_OKLAB, [cube_root(lms[0]), cube_root(lms[1]), cube_root(lms[2])])
+}
+
+/// Lightness, chroma and hue as lightness, a and b.
+fn from_polar(v: Reals) -> Reals {
+    let (sine, cosine) = crate::real::held(v[2] * real(0.017453292519943295)).sin_cos();
+    [v[0], v[1] * real(cosine), v[1] * real(sine)]
+}
+
+/// Lightness, a and b as lightness, chroma and hue.
+fn to_polar(v: Reals) -> Reals {
+    let chroma = (v[1] * v[1] + v[2] * v[2]).sqrt();
+    let angle = crate::real::held(v[2]).atan2(crate::real::held(v[1]));
+    [v[0], chroma, turned(real(angle) * real(57.29577951308232))]
+}
+
+fn hsl_to_srgb(v: Reals) -> Reals {
+    let spread = v[1] * v[2].min(real(1.0) - v[2]);
+    let hue = turned(v[0]);
+    [hsl_channel(0.0, hue, v[2], spread), hsl_channel(8.0, hue, v[2], spread), hsl_channel(4.0, hue, v[2], spread)]
+}
+
+fn hsl_channel(n: f64, hue: Real, lightness: Real, spread: Real) -> Real {
+    let k = (real(n) + hue / real(30.0)) % real(12.0);
+    let part = (k - real(3.0)).min(real(9.0) - k).min(real(1.0)).max(real(-1.0));
+    lightness - spread * part
+}
+
+/// A hue, whiteness and blackness. If the last two reach 1 together the color is a gray.
+fn hwb_to_srgb(v: Reals) -> Reals {
+    let sum = v[1] + v[2];
+    if sum >= real(1.0) {
+        let gray = v[1] / sum;
+        return [gray, gray, gray];
+    }
+    let pure = hsl_to_srgb([v[0], real(1.0), real(0.5)]);
+    let rest = real(1.0) - sum;
+    [pure[0] * rest + v[1], pure[1] * rest + v[1], pure[2] * rest + v[1]]
+}
+
+fn largest(v: Reals) -> Real {
+    v[0].max(v[1]).max(v[2])
+}
+
+fn smallest(v: Reals) -> Real {
+    v[0].min(v[1]).min(v[2])
+}
+
+/// The hue of an sRGB color in degrees, and 0 for a gray.
+fn srgb_hue(v: Reals) -> Real {
+    let most = largest(v);
+    let spread = most - smallest(v);
+    if !(spread > real(0.0)) {
+        return real(0.0);
+    }
+    let sixths = if most == v[0] {
+        (v[1] - v[2]) / spread
+    } else if most == v[1] {
+        (v[2] - v[0]) / spread + real(2.0)
+    } else {
+        (v[0] - v[1]) / spread + real(4.0)
+    };
+    turned(sixths * real(60.0))
+}
+
+fn srgb_to_hsl(v: Reals) -> Reals {
+    let (most, least) = (largest(v), smallest(v));
+    let lightness = (most + least) / real(2.0);
+    let room = lightness.min(real(1.0) - lightness);
+    // Next to black and to white, what is left is the noise of a conversion.
+    let saturation = if room.abs() <= real(HSL_NOISE) { real(0.0) } else { (most - lightness) / room };
+    if saturation.abs() <= real(HSL_NOISE) {
+        return [real(0.0), real(0.0), lightness];
+    }
+    if saturation < real(0.0) {
+        // A negative saturation is the opposite hue at the opposite saturation.
+        return [turned(srgb_hue(v) + real(180.0)), -saturation, lightness];
+    }
+    [srgb_hue(v), saturation, lightness]
+}
+
+fn srgb_to_hwb(v: Reals) -> Reals {
+    [srgb_hue(v), smallest(v), real(1.0) - largest(v)]
+}
+
+/// The space that `space` is another form of, with straight axes.
+fn straight(space: Space) -> Space {
+    match space {
+        Space::Hsl | Space::Hwb => Space::Srgb,
+        Space::Lch => Space::Lab,
+        Space::Oklch => Space::Oklab,
+        other => other,
+    }
+}
+
+/// `v` of `space` in `straight(space)`.
+fn to_straight(space: Space, v: Reals) -> Reals {
+    match space {
+        Space::Hsl => hsl_to_srgb(v),
+        Space::Hwb => hwb_to_srgb(v),
+        Space::Lch | Space::Oklch => from_polar(v),
+        _ => v,
+    }
+}
+
+/// `v` of `straight(space)` in `space`.
+fn from_straight(space: Space, v: Reals) -> Reals {
+    match space {
+        Space::Hsl => srgb_to_hsl(v),
+        Space::Hwb => srgb_to_hwb(v),
+        Space::Lch | Space::Oklch => to_polar(v),
+        _ => v,
+    }
+}
+
+/// `v` of a space with straight axes as XYZ relative to D65.
+fn to_xyz(space: Space, v: Reals) -> Reals {
+    match space {
+        Space::Srgb | Space::Hsl | Space::Hwb => apply(&SRGB_TO_XYZ, lights(Curve::Srgb, v)),
+        Space::LinearSrgb => apply(&SRGB_TO_XYZ, v),
+        Space::DisplayP3 => apply(&P3_TO_XYZ, lights(Curve::Srgb, v)),
+        Space::LinearDisplayP3 => apply(&P3_TO_XYZ, v),
+        Space::A98Rgb => apply(&A98_TO_XYZ, lights(Curve::A98, v)),
+        Space::ProphotoRgb => apply(&D50_TO_D65, apply(&PROPHOTO_TO_XYZ_D50, lights(Curve::Prophoto, v))),
+        Space::Rec2020 => apply(&REC2020_TO_XYZ, lights(Curve::Rec2020, v)),
+        Space::XyzD50 => apply(&D50_TO_D65, v),
+        Space::XyzD65 => v,
+        Space::Lab | Space::Lch => apply(&D50_TO_D65, lab_to_xyz_d50(v)),
+        Space::Oklab | Space::Oklch => oklab_to_xyz(v),
+    }
+}
+
+/// XYZ relative to D65 in a space with straight axes.
+fn from_xyz(space: Space, v: Reals) -> Reals {
+    match space {
+        Space::Srgb | Space::Hsl | Space::Hwb => channels(Curve::Srgb, apply(&XYZ_TO_SRGB, v)),
+        Space::LinearSrgb => apply(&XYZ_TO_SRGB, v),
+        Space::DisplayP3 => channels(Curve::Srgb, apply(&XYZ_TO_P3, v)),
+        Space::LinearDisplayP3 => apply(&XYZ_TO_P3, v),
+        Space::A98Rgb => channels(Curve::A98, apply(&XYZ_TO_A98, v)),
+        Space::ProphotoRgb => channels(Curve::Prophoto, apply(&XYZ_D50_TO_PROPHOTO, apply(&D65_TO_D50, v))),
+        Space::Rec2020 => channels(Curve::Rec2020, apply(&XYZ_TO_REC2020, v)),
+        Space::XyzD50 => apply(&D65_TO_D50, v),
+        Space::XyzD65 => v,
+        Space::Lab | Space::Lch => xyz_d50_to_lab(apply(&D65_TO_D50, v)),
+        Space::Oklab | Space::Oklch => xyz_to_oklab(v),
+    }
+}
+
+/// `v` of the space `from` in the space `to`.
+pub(crate) fn convert(from: Space, v: Reals, to: Space) -> Reals {
+    if from == to {
+        return v;
+    }
+    let (here, there) = (straight(from), straight(to));
+    let v = to_straight(from, v);
+    // Two forms of one space need no way through XYZ, whose rounding would give a gray a hue.
+    let v = if here == there { v } else { from_xyz(there, to_xyz(here, v)) };
+    from_straight(to, v)
+}

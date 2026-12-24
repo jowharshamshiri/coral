@@ -1,0 +1,665 @@
+// Copyright 2026 The coral contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! CSS text (CSS Color 4, sections 4 to 10), for programs that read CSS themselves: the rules of each color function,
+//! apart from the cutting of text into tokens. `Color::parse` reads a whole color from text.
+
+use std::fmt::{self, Display, Formatter};
+use std::str::FromStr;
+
+use crate::color::ALPHA;
+use crate::real::{Real, between, held, real};
+use crate::{Color, Space};
+
+/// A color function of CSS.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Function {
+    /// `rgb()` and `rgba()`, which are one.
+    Rgb,
+    /// `hsl()` and `hsla()`, which are one.
+    Hsl,
+    Hwb,
+    Lab,
+    Lch,
+    Oklab,
+    Oklch,
+    /// `color()` with the name of an RGB or XYZ space.
+    Color(Space),
+}
+
+/// An argument of a color function. A NaN is taken as 0, and an infinite number as the largest, but as a hue as 0.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Component {
+    Number(f64),
+    /// 50% is `Percentage(50.0)`.
+    Percentage(f64),
+    /// An angle, in degrees.
+    Degrees(f64),
+    /// `none`.
+    Missing,
+}
+
+/// How the arguments of a color function are written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Syntax {
+    /// With commas between them, as only `rgb()` and `hsl()` may have them.
+    Commas,
+    /// With spaces between them, and alpha after a slash.
+    Spaces,
+    /// Those of a relative color, `rgb(from ...)`: as `Spaces`, but `rgb()` and `hwb()` are not held to the gamut, and CSS
+    /// does not write the color as `rgb()`.
+    Relative,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Problem {
+    Empty,
+    HexCode,
+    Name,
+    Context,
+    Function,
+    Unsupported,
+    Space,
+    Argument,
+    Unit,
+    Math,
+    TooFew,
+    TooMany,
+    HuePercentage,
+    Angle,
+    Commas,
+    CommaNone,
+    CommaKinds,
+    CommaPercentages,
+    Separator,
+    Unclosed,
+    Comment,
+    Escape,
+    After,
+}
+
+/// Why text or arguments are no color. It prints as a sentence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColorError {
+    problem: Problem,
+    position: Option<usize>,
+}
+
+impl ColorError {
+    /// Where in the text the trouble is, in bytes from 0. `None` from `Color::from_css`, which has no text.
+    pub fn position(self) -> Option<usize> {
+        self.position
+    }
+}
+
+impl Display for ColorError {
+    #[partial]
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(match self.problem {
+            Problem::Empty => "there is no color",
+            Problem::HexCode => "a hex code has 3, 4, 6 or 8 hex digits",
+            Problem::Name => "no color has this name",
+            Problem::Context => "this color depends on where it is used",
+            Problem::Function => "this is no color function",
+            Problem::Unsupported => "this function needs a program that reads CSS",
+            Problem::Space => "color() has no such space",
+            Problem::Argument => "a number, a percentage, an angle or none should be here",
+            Problem::Unit => "the unit is not deg, grad, rad or turn",
+            Problem::Math => "math functions and var() need a program that reads CSS",
+            Problem::TooFew => "the function has too few arguments",
+            Problem::TooMany => "the function has too many arguments",
+            Problem::HuePercentage => "a hue is no percentage",
+            Problem::Angle => "only a hue is an angle",
+            Problem::Commas => "this function takes no commas",
+            Problem::CommaNone => "none cannot stand between commas",
+            Problem::CommaKinds => "between commas, rgb() takes three numbers or three percentages",
+            Problem::CommaPercentages => "between commas, the saturation and lightness of hsl() are percentages",
+            Problem::Separator => "the arguments have commas between all of them or none",
+            Problem::Unclosed => "the closing parenthesis is missing",
+            Problem::Comment => "the comment is not closed",
+            Problem::Escape => "escapes with a backslash are not read",
+            Problem::After => "there is something after the color",
+        })?;
+        match self.position {
+            Some(position) => write!(f, ", at position {position}"),
+            None => Ok(()),
+        }
+    }
+}
+
+/// What is wrong, and with which argument: 0 to 2, or 3 for alpha.
+type Refused = (Problem, usize);
+
+/// A component whose 100% is `whole`, and which is no hue.
+fn number(argument: Component, whole: f64, at: usize) -> Result<Real, Refused> {
+    match argument {
+        Component::Number(n) => Ok(real(n)),
+        Component::Percentage(p) => Ok(real(p) * real(whole) / real(100.0)),
+        Component::Missing => Ok(real(0.0)),
+        Component::Degrees(_) => Err((Problem::Angle, at)),
+    }
+}
+
+fn hue(argument: Component, at: usize) -> Result<Real, Refused> {
+    match argument {
+        Component::Number(n) | Component::Degrees(n) => {
+            let hue = real(n);
+            // An infinite angle is as good as none.
+            Ok(if (hue - hue) == real(0.0) { hue } else { real(0.0) })
+        }
+        Component::Missing => Ok(real(0.0)),
+        Component::Percentage(_) => Err((Problem::HuePercentage, at)),
+    }
+}
+
+/// An alpha, not yet held from 0 to 1. 1 if there is none.
+fn alpha_of(argument: Option<Component>) -> Result<Real, Refused> {
+    match argument {
+        Some(alpha) => number(alpha, 1.0, 3),
+        None => Ok(real(1.0)),
+    }
+}
+
+/// A percentage, or a number that stands for one, as a fraction.
+fn fraction(argument: Component, at: usize) -> Result<Real, Refused> {
+    Ok(number(argument, 100.0, at)? / real(100.0))
+}
+
+fn at_least_zero(v: Real) -> Real {
+    v.max(real(0.0))
+}
+
+fn is_percentage(argument: Component) -> bool {
+    matches!(argument, Component::Percentage(_))
+}
+
+/// Whether a function may have its arguments between commas.
+fn check_commas(function: Function, a: [Component; 3], alpha: Option<Component>) -> Result<(), Refused> {
+    if !matches!(function, Function::Rgb | Function::Hsl) {
+        return Err((Problem::Commas, 0));
+    }
+    for (argument, at) in [(a[0], 0usize), (a[1], 1), (a[2], 2)] {
+        if matches!(argument, Component::Missing) {
+            return Err((Problem::CommaNone, at));
+        }
+    }
+    if matches!(alpha, Some(Component::Missing)) {
+        return Err((Problem::CommaNone, 3));
+    }
+    let kinds = [is_percentage(a[0]), is_percentage(a[1]), is_percentage(a[2])];
+    match function {
+        Function::Rgb if kinds[1] != kinds[0] => Err((Problem::CommaKinds, 1)),
+        Function::Rgb if kinds[2] != kinds[0] => Err((Problem::CommaKinds, 2)),
+        Function::Hsl if !kinds[1] => Err((Problem::CommaPercentages, 1)),
+        Function::Hsl if !kinds[2] => Err((Problem::CommaPercentages, 2)),
+        _ => Ok(()),
+    }
+}
+
+fn from_arguments(
+    function: Function,
+    a: [Component; 3],
+    alpha: Option<Component>,
+    syntax: Syntax,
+) -> Result<Color, Refused> {
+    if syntax == Syntax::Commas {
+        check_commas(function, a, alpha)?;
+    }
+    let is_held = syntax != Syntax::Relative;
+    let in_range = |v: Real| if is_held { between(v, 0.0, 1.0) } else { v };
+    let (space, c) = match function {
+        Function::Rgb => {
+            let channel = |argument: Component, at: usize| -> Result<Real, Refused> {
+                Ok(in_range(number(argument, 255.0, at)? / real(255.0)))
+            };
+            (Space::Srgb, [channel(a[0], 0)?, channel(a[1], 1)?, channel(a[2], 2)?])
+        }
+        // A saturation over 100% and a lightness outside 0% to 100% stay.
+        Function::Hsl => (Space::Hsl, [hue(a[0], 0)?, at_least_zero(fraction(a[1], 1)?), fraction(a[2], 2)?]),
+        Function::Hwb => (Space::Hwb, [hue(a[0], 0)?, in_range(fraction(a[1], 1)?), in_range(fraction(a[2], 2)?)]),
+        Function::Lab => {
+            (Space::Lab, [between(number(a[0], 100.0, 0)?, 0.0, 100.0), number(a[1], 125.0, 1)?, number(a[2], 125.0, 2)?])
+        }
+        Function::Lch => {
+            let lightness = between(number(a[0], 100.0, 0)?, 0.0, 100.0);
+            (Space::Lch, [lightness, at_least_zero(number(a[1], 150.0, 1)?), hue(a[2], 2)?])
+        }
+        Function::Oklab => {
+            (Space::Oklab, [between(number(a[0], 1.0, 0)?, 0.0, 1.0), number(a[1], 0.4, 1)?, number(a[2], 0.4, 2)?])
+        }
+        Function::Oklch => {
+            let lightness = between(number(a[0], 1.0, 0)?, 0.0, 1.0);
+            (Space::Oklch, [lightness, at_least_zero(number(a[1], 0.4, 1)?), hue(a[2], 2)?])
+        }
+        Function::Color(space) => {
+            if !is_of_color(space) {
+                return Err((Problem::Space, 0));
+            }
+            (space, [number(a[0], 1.0, 0)?, number(a[1], 1.0, 1)?, number(a[2], 1.0, 2)?])
+        }
+    };
+    let bit = |argument: Component, bit: u8| if matches!(argument, Component::Missing) { bit } else { 0 };
+    let missing = bit(a[0], 1) | bit(a[1], 2) | bit(a[2], 4) | alpha.map_or(0, |alpha| bit(alpha, ALPHA));
+    let color = Color::made(space, c, alpha_of(alpha)?, missing);
+    let is_legacy = matches!(function, Function::Rgb | Function::Hsl | Function::Hwb) && is_held;
+    Ok(if is_legacy { color.as_legacy() } else { color })
+}
+
+/// Whether `color()` takes the space: the RGB and XYZ ones.
+fn is_of_color(space: Space) -> bool {
+    space.hue_index().is_none() && !matches!(space, Space::Lab | Space::Oklab)
+}
+
+impl Color {
+    /// The color that a CSS color function gives for its arguments. Which kinds of argument each takes, what 100% is and
+    /// what is held to a range are as in CSS.
+    pub fn from_css(
+        function: Function,
+        arguments: [Component; 3],
+        alpha: Option<Component>,
+        syntax: Syntax,
+    ) -> Result<Color, ColorError> {
+        from_arguments(function, arguments, alpha, syntax)
+            .map_err(|(problem, _)| ColorError { problem, position: None })
+    }
+
+    /// Reads one color as CSS writes it: a hex code, a name, or a color function with numbers, percentages, angles and
+    /// `none`. White space and comments may stand around it, and nothing else.
+    pub fn parse(text: &str) -> Result<Color, ColorError> {
+        let mut reader = Reader { text, at: 0 };
+        reader.skip()?;
+        let color = reader.color()?;
+        reader.skip()?;
+        if reader.at < text.len() { reader.refuse(Problem::After) } else { Ok(color) }
+    }
+}
+
+impl FromStr for Color {
+    type Err = ColorError;
+
+    fn from_str(text: &str) -> Result<Color, ColorError> {
+        Color::parse(text)
+    }
+}
+
+/// The names that stand for a color of the user's system or of the place where they are used.
+const OF_CONTEXT: [&str; 43] = [
+    "currentcolor", "accentcolor", "accentcolortext", "activetext", "buttonborder", "buttonface", "buttontext", "canvas",
+    "canvastext", "field", "fieldtext", "graytext", "highlight", "highlighttext", "linktext", "mark", "marktext",
+    "selecteditem", "selecteditemtext", "visitedtext", "activeborder", "activecaption", "appworkspace", "background",
+    "buttonhighlight", "buttonshadow", "captiontext", "inactiveborder", "inactivecaption", "inactivecaptiontext",
+    "infobackground", "infotext", "menu", "menutext", "scrollbar", "threeddarkshadow", "threedface", "threedhighlight",
+    "threedlightshadow", "threedshadow", "window", "windowframe", "windowtext",
+];
+
+/// The color functions that hold other colors.
+const OF_COLORS: [&str; 5] = ["color-mix", "light-dark", "contrast-color", "device-cmyk", "var"];
+
+fn is_one_of(name: &str, names: &[&str]) -> bool {
+    for known in names.iter() {
+        if name.eq_ignore_ascii_case(known) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The kinds of bytes that a token or a gap is made of.
+#[derive(Clone, Copy)]
+enum Class {
+    White,
+    Name,
+    Digit,
+}
+
+fn is_in(byte: u8, class: Class) -> bool {
+    match class {
+        Class::White => matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0C),
+        Class::Name => starts_name(byte) || byte.is_ascii_digit() || byte == b'-',
+        Class::Digit => byte.is_ascii_digit(),
+    }
+}
+
+fn starts_name(byte: u8) -> bool {
+    byte.is_ascii_alphabetic() || byte == b'_' || byte >= 0x80
+}
+
+/// Cuts text into the tokens of CSS, one after another.
+#[derive(Drop)]
+struct Reader<'a> {
+    text: &'a str,
+    at: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn refuse<T>(&self, problem: Problem) -> Result<T, ColorError> {
+        Err(ColorError { problem, position: Some(self.at) })
+    }
+
+    /// The byte `n` after the next one, and 0 past the end.
+    fn peek(&self, n: usize) -> u8 {
+        match self.text.as_bytes().get(self.at.saturating_add(n)) {
+            Some(byte) => *byte,
+            None => 0,
+        }
+    }
+
+    fn is_at_end(&self) -> bool {
+        self.at >= self.text.len()
+    }
+
+    fn step(&mut self, n: usize) {
+        self.at = self.at.saturating_add(n).min(self.text.len());
+    }
+
+    /// The text from `start` to here.
+    fn since(&self, start: usize) -> &'a str {
+        self.text.get(start..self.at).unwrap_or("")
+    }
+
+    /// Steps over all bytes of a class.
+    fn run(&mut self, class: Class) {
+        for i in self.at..self.text.len() {
+            match self.text.as_bytes().get(i) {
+                Some(byte) if is_in(*byte, class) => self.at = i + 1,
+                _ => break,
+            }
+        }
+    }
+
+    /// Steps over white space and comments.
+    fn skip(&mut self) -> Result<(), ColorError> {
+        // Each round but the last steps over a comment.
+        for _ in 0..self.text.len() + 1 {
+            self.run(Class::White);
+            if !(self.peek(0) == b'/' && self.peek(1) == b'*') {
+                break;
+            }
+            let rest = self.text.get(self.at.saturating_add(2)..).unwrap_or("");
+            match rest.find("*/") {
+                Some(length) => self.step(length.saturating_add(4)),
+                None => return self.refuse(Problem::Comment),
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether a name starts here.
+    fn is_at_name(&self) -> bool {
+        let (first, second) = (self.peek(0), self.peek(1));
+        starts_name(first) || (first == b'-' && (starts_name(second) || second == b'-'))
+    }
+
+    fn name(&mut self) -> &'a str {
+        let start = self.at;
+        self.run(Class::Name);
+        self.since(start)
+    }
+
+    fn color(&mut self) -> Result<Color, ColorError> {
+        let start = self.at;
+        if self.is_at_end() {
+            return self.refuse(Problem::Empty);
+        }
+        if self.peek(0) == b'#' {
+            self.step(1);
+            let digits = self.name();
+            return match hex(digits) {
+                Some(color) => Ok(color),
+                None => Err(ColorError { problem: Problem::HexCode, position: Some(start) }),
+            };
+        }
+        if self.peek(0) == b'\\' {
+            return self.refuse(Problem::Escape);
+        }
+        if !self.is_at_name() {
+            return self.refuse(Problem::Name);
+        }
+        let name = self.name();
+        if self.peek(0) == b'\\' {
+            return self.refuse(Problem::Escape);
+        }
+        if self.peek(0) == b'(' {
+            self.step(1);
+            return self.function(name, start);
+        }
+        match Color::named(name) {
+            Some(color) => Ok(color),
+            None => {
+                let problem = if is_one_of(name, &OF_CONTEXT) { Problem::Context } else { Problem::Name };
+                Err(ColorError { problem, position: Some(start) })
+            }
+        }
+    }
+
+    /// The rest of a function whose name starts at `start`.
+    fn function(&mut self, name: &str, start: usize) -> Result<Color, ColorError> {
+        let function = if name.eq_ignore_ascii_case("color") {
+            self.skip()?;
+            let at = self.at;
+            let space = self.name();
+            match Space::named(space) {
+                Some(space) if is_of_color(space) => Function::Color(space),
+                _ => {
+                    let problem = if space.eq_ignore_ascii_case("from") { Problem::Unsupported } else { Problem::Space };
+                    return Err(ColorError { problem, position: Some(at) });
+                }
+            }
+        } else {
+            match function_named(name) {
+                Some(function) => function,
+                None => {
+                    let problem = if is_one_of(name, &OF_COLORS) { Problem::Unsupported } else { Problem::Function };
+                    return Err(ColorError { problem, position: Some(start) });
+                }
+            }
+        };
+        let (first, at0) = self.argument()?;
+        let has_commas = self.is_comma()?;
+        let (second, at1) = self.argument()?;
+        self.separate(has_commas)?;
+        let (third, at2) = self.argument()?;
+        // Alpha comes after a comma like the others, or after a slash.
+        self.skip()?;
+        let mark = if has_commas { b',' } else { b'/' };
+        let (alpha, at3) = if self.peek(0) == mark {
+            self.step(1);
+            let (alpha, at) = self.argument()?;
+            (Some(alpha), at)
+        } else {
+            (None, self.at)
+        };
+        self.skip()?;
+        if self.is_at_end() {
+            return self.refuse(Problem::Unclosed);
+        }
+        if self.peek(0) != b')' {
+            let is_mark = matches!(self.peek(0), b',' | b'/');
+            return self.refuse(if is_mark && alpha.is_none() { Problem::Separator } else { Problem::TooMany });
+        }
+        self.step(1);
+        let syntax = if has_commas { Syntax::Commas } else { Syntax::Spaces };
+        from_arguments(function, [first, second, third], alpha, syntax).map_err(|(problem, which)| {
+            let at = match which {
+                0 => at0,
+                1 => at1,
+                2 => at2,
+                _ => at3,
+            };
+            ColorError { problem, position: Some(at) }
+        })
+    }
+
+    /// Steps over a comma, if one is next, and says whether it was.
+    fn is_comma(&mut self) -> Result<bool, ColorError> {
+        self.skip()?;
+        let is_comma = self.peek(0) == b',';
+        if is_comma {
+            self.step(1);
+        }
+        Ok(is_comma)
+    }
+
+    /// Steps over what is between the second argument and the third: a comma just if one came before the second.
+    fn separate(&mut self, has_commas: bool) -> Result<(), ColorError> {
+        self.skip()?;
+        let start = self.at;
+        let is_comma = self.is_comma()?;
+        if is_comma == has_commas || self.peek(0) == b')' || self.is_at_end() {
+            return Ok(());
+        }
+        Err(ColorError { problem: Problem::Separator, position: Some(start) })
+    }
+
+    /// The next argument, and where it starts.
+    fn argument(&mut self) -> Result<(Component, usize), ColorError> {
+        self.skip()?;
+        let start = self.at;
+        if self.is_at_end() {
+            return self.refuse(Problem::Unclosed);
+        }
+        if self.is_at_name() {
+            let name = self.name();
+            let problem = if name.eq_ignore_ascii_case("none") && self.peek(0) != b'(' && self.peek(0) != b'\\' {
+                return Ok((Component::Missing, start));
+            } else if name.eq_ignore_ascii_case("from") {
+                Problem::Unsupported
+            } else if self.peek(0) == b'(' {
+                Problem::Math
+            } else {
+                Problem::Argument
+            };
+            return Err(ColorError { problem, position: Some(start) });
+        }
+        match self.peek(0) {
+            b')' => return self.refuse(Problem::TooFew),
+            b'\\' => return self.refuse(Problem::Escape),
+            b',' | b'/' => return self.refuse(Problem::Separator),
+            _ => {}
+        }
+        let Some(number) = self.number() else {
+            return Err(ColorError { problem: Problem::Argument, position: Some(start) });
+        };
+        if self.peek(0) == b'%' {
+            self.step(1);
+            return Ok((Component::Percentage(number), start));
+        }
+        if self.peek(0) == b'\\' {
+            return self.refuse(Problem::Escape);
+        }
+        if !self.is_at_name() {
+            return Ok((Component::Number(number), start));
+        }
+        let at = self.at;
+        let unit = self.name();
+        let degrees = if unit.eq_ignore_ascii_case("deg") {
+            1.0
+        } else if unit.eq_ignore_ascii_case("grad") {
+            0.9
+        } else if unit.eq_ignore_ascii_case("rad") {
+            57.29577951308232
+        } else if unit.eq_ignore_ascii_case("turn") {
+            360.0
+        } else {
+            return Err(ColorError { problem: Problem::Unit, position: Some(at) });
+        };
+        Ok((Component::Degrees(held_or_infinite(real(number) * real(degrees))), start))
+    }
+
+    /// The number that starts here, if one does.
+    fn number(&mut self) -> Option<f64> {
+        let start = self.at;
+        if matches!(self.peek(0), b'+' | b'-') {
+            self.step(1);
+        }
+        let whole = self.at;
+        self.run(Class::Digit);
+        if self.peek(0) == b'.' && is_digit(self.peek(1)) {
+            self.step(1);
+            self.run(Class::Digit);
+        } else if self.at == whole {
+            self.at = start;
+            return None;
+        }
+        let sign = if matches!(self.peek(1), b'+' | b'-') { 1 } else { 0 };
+        if matches!(self.peek(0), b'e' | b'E') && is_digit(self.peek(1 + sign)) {
+            self.step(1 + sign);
+            self.run(Class::Digit);
+        }
+        // The library reads more than CSS does, such as `inf`: it gets only what was cut here.
+        self.since(start).parse::<f64>().ok()
+    }
+}
+
+/// An angle in degrees, one too large as an infinite one.
+fn held_or_infinite(v: Real) -> f64 {
+    if (v - v) == real(0.0) { held(v) } else { f64::INFINITY }
+}
+
+fn is_digit(byte: u8) -> bool {
+    byte.is_ascii_digit()
+}
+
+fn function_named(name: &str) -> Option<Function> {
+    let known: [(&str, Function); 9] = [
+        ("rgb", Function::Rgb),
+        ("rgba", Function::Rgb),
+        ("hsl", Function::Hsl),
+        ("hsla", Function::Hsl),
+        ("hwb", Function::Hwb),
+        ("lab", Function::Lab),
+        ("lch", Function::Lch),
+        ("oklab", Function::Oklab),
+        ("oklch", Function::Oklch),
+    ];
+    for (text, function) in known.iter() {
+        if name.eq_ignore_ascii_case(text) {
+            return Some(*function);
+        }
+    }
+    None
+}
+
+/// The color of the digits of a hex code.
+fn hex(digits: &str) -> Option<Color> {
+    let mut d = [0u8; 8];
+    if digits.len() > 8 {
+        return None;
+    }
+    for (slot, byte) in d.iter_mut().zip(digits.as_bytes().iter()) {
+        *slot = hex_digit(*byte)?;
+    }
+    let double = |digit: u8| digit.saturating_mul(17);
+    let pair = |high: u8, low: u8| high.saturating_mul(16).saturating_add(low);
+    let (red, green, blue, alpha) = match digits.len() {
+        3 => (double(d[0]), double(d[1]), double(d[2]), 255),
+        4 => (double(d[0]), double(d[1]), double(d[2]), double(d[3])),
+        6 => (pair(d[0], d[1]), pair(d[2], d[3]), pair(d[4], d[5]), 255),
+        8 => (pair(d[0], d[1]), pair(d[2], d[3]), pair(d[4], d[5]), pair(d[6], d[7])),
+        _ => return None,
+    };
+    Some(Color::rgb8(red, green, blue).with_alpha(alpha_of_byte(alpha)))
+}
+
+fn hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// The alpha that CSS writes for a byte: the hundredth that gives the byte back, else the thousandth.
+fn alpha_of_byte(byte: u8) -> f64 {
+    use core::num::casts::FloatCast;
+    let wide = byte as u32;
+    let hundredths = (wide * 100 + 127) / 255;
+    let (parts, whole) = if (hundredths * 255 + 50) / 100 == wide {
+        (hundredths, 100.0)
+    } else {
+        ((wide * 1000 + 127) / 255, 1000.0)
+    };
+    let parts: Real = parts.cast();
+    held(parts / real(whole))
+}

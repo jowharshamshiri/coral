@@ -1,0 +1,15 @@
+version = 1
+revision = 5
+requires-python = ">=3.13, <3.14"
+
+[manifest]
+requirements = [{ name = "coloraide", specifier = "==8.18" }]
+
+[[package]]
+name = "coloraide"
+version = "8.18"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/60/0c/fed9b4a6649e4f9c10d89ebb4ed4392ca03433320b7306b0b93074ef42ab/coloraide-8.18.tar.gz", hash = "sha256:5d93bfb5e45cd69ab11fb6c57d3815dcbd0bb2a6b5f71cc6cf4509edbf300414", size = 26961638, upload-time = "2026-12-23T21:08:22.055Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/9d/be/e7d04d5ddd9311f2b14e58f9a26b481ee6719813589ca30e840c65662242/coloraide-8.18-py3-none-any.whl", hash = "sha256:3a10218c2c241ff92f8d161afc16cc5d81f10b35531e2cf34f31201d3800c09f", size = 386574, upload-time = "2026-12-23T21:08:20.344Z" },
+]

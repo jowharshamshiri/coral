@@ -1,0 +1,239 @@
+// Copyright 2026 The coral contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Mixing two colors in a space: CSS Color 4, section 12.
+
+use crate::color::{ALPHA, Color};
+use crate::convert::{HSL_NOISE, convert};
+use crate::real::{Real, Triple, between, held, held_each, real, turned};
+use crate::Space;
+
+/// Which way round the circle a mix of two hues goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hue {
+    /// By the shorter arc.
+    Shorter,
+    /// By the longer arc: once round, if the hues are equal.
+    Longer,
+    /// Upward, past 360 if need be.
+    Increasing,
+    /// Downward.
+    Decreasing,
+}
+
+impl Hue {
+    /// The way of a CSS name such as `shorter`, in upper or lower case.
+    pub fn named(name: &str) -> Option<Hue> {
+        if name.eq_ignore_ascii_case("shorter") {
+            Some(Hue::Shorter)
+        } else if name.eq_ignore_ascii_case("longer") {
+            Some(Hue::Longer)
+        } else if name.eq_ignore_ascii_case("increasing") {
+            Some(Hue::Increasing)
+        } else if name.eq_ignore_ascii_case("decreasing") {
+            Some(Hue::Decreasing)
+        } else {
+            None
+        }
+    }
+}
+
+/// What a component stands for. One that is "none" stays so in another space if that has one of the same meaning.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Meaning {
+    Red,
+    Green,
+    Blue,
+    Lightness,
+    Colorfulness,
+    Hue,
+    A,
+    B,
+    /// None that another space has.
+    Own,
+}
+
+fn meanings(space: Space) -> [Meaning; 3] {
+    match space {
+        Space::Hsl => [Meaning::Hue, Meaning::Colorfulness, Meaning::Lightness],
+        Space::Hwb => [Meaning::Hue, Meaning::Own, Meaning::Own],
+        Space::Lab | Space::Oklab => [Meaning::Lightness, Meaning::A, Meaning::B],
+        Space::Lch | Space::Oklch => [Meaning::Lightness, Meaning::Colorfulness, Meaning::Hue],
+        _ => [Meaning::Red, Meaning::Green, Meaning::Blue],
+    }
+}
+
+/// The bits of the components in `there` that have the meaning `m`.
+fn like(m: Meaning, there: [Meaning; 3]) -> u8 {
+    if m == Meaning::Own {
+        return 0;
+    }
+    let bit = |other: Meaning, bit: u8| if other == m { bit } else { 0 };
+    bit(there[0], 1) | bit(there[1], 2) | bit(there[2], 4)
+}
+
+/// Which components are "none" after a conversion, `missing` being those before it.
+fn carried(missing: u8, from: Space, to: Space) -> u8 {
+    let (here, there) = (meanings(from), meanings(to));
+    let mut found = 0;
+    let mut out = missing & ALPHA;
+    // Whether anything has no counterpart, and all of that is "none".
+    let (mut is_left, mut is_whole) = (false, true);
+    for (m, bit) in [(here[0], 1u8), (here[1], 2u8), (here[2], 4u8)] {
+        let same = like(m, there);
+        let is_missing = missing & bit != 0;
+        found |= same;
+        if same == 0 {
+            is_left = true;
+            is_whole = is_whole && is_missing;
+        } else if is_missing {
+            out |= same;
+        }
+    }
+    // What is left on either side has no counterpart by itself: the two sets have each other.
+    if is_left && is_whole { out | (7 & !found) } else { out }
+}
+
+/// Whether components that a conversion gave are of a gray, so that their hue says nothing.
+fn is_gray(space: Space, c: [Real; 3]) -> bool {
+    match space {
+        Space::Hsl => c[1] <= real(HSL_NOISE),
+        Space::Hwb => c[1] + c[2] >= real(1.0 - HSL_NOISE),
+        Space::Lch => c[1] <= real(0.0015),
+        Space::Oklch => c[1] <= real(0.000004),
+        _ => false,
+    }
+}
+
+impl Color {
+    /// The color in another space as a mix there takes it: what is "none" stays so where `space` has a component of the
+    /// same meaning, and the hue of a gray becomes "none". In its own space the components stay as they are.
+    pub fn carried_to(self, space: Space) -> Color {
+        let alpha = real(self.alpha());
+        if self.space() == space {
+            return Color::made(space, self.reals(), alpha, self.missing());
+        }
+        let c = convert(self.space(), self.reals(), space);
+        let missing = carried(self.missing(), self.space(), space);
+        let hue = match space.hue_index() {
+            Some(0) if is_gray(space, c) => 1,
+            Some(2) if is_gray(space, c) => 4,
+            _ => 0,
+        };
+        Color::made(space, c, alpha, missing | hue)
+    }
+}
+
+/// Two colors made ready to be mixed in a space, for a gradient to ask at each of its points.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mix {
+    space: Space,
+    from: Triple,
+    to: Triple,
+    alphas: [f64; 2],
+    /// What is "none" in both.
+    missing: u8,
+}
+
+/// Two numbers of which the one that is missing is the other.
+fn paired(a: Real, b: Real, is_a_missing: bool, is_b_missing: bool) -> (Real, Real) {
+    if is_a_missing {
+        (b, b)
+    } else if is_b_missing {
+        (a, a)
+    } else {
+        (a, b)
+    }
+}
+
+/// The hue to go to from `a` for `b`, which may lie outside 0 to 360.
+fn arc(a: Real, b: Real, hue: Hue) -> Real {
+    let d = b - a;
+    let (zero, half, full) = (real(0.0), real(180.0), real(360.0));
+    match hue {
+        Hue::Shorter => {
+            if d > half {
+                b - full
+            } else if d < -half {
+                b + full
+            } else {
+                b
+            }
+        }
+        Hue::Longer => {
+            if d > zero && d < half {
+                b - full
+            } else if d > -half && d <= zero {
+                b + full
+            } else {
+                b
+            }
+        }
+        Hue::Increasing => {
+            if d < zero { b + full } else { b }
+        }
+        Hue::Decreasing => {
+            if d > zero { b - full } else { b }
+        }
+    }
+}
+
+impl Mix {
+    /// Makes `from` and `to` ready to be mixed in `space`. `hue` matters only if that has a hue.
+    pub fn new(from: Color, to: Color, space: Space, hue: Hue) -> Mix {
+        let (a, b) = (from.carried_to(space), to.carried_to(space));
+        let (x, y) = (a.reals(), b.reals());
+        let (mx, my) = (a.missing(), b.missing());
+        let (x0, y0) = paired(x[0], y[0], mx & 1 != 0, my & 1 != 0);
+        let (x1, y1) = paired(x[1], y[1], mx & 2 != 0, my & 2 != 0);
+        let (x2, y2) = paired(x[2], y[2], mx & 4 != 0, my & 4 != 0);
+        let missing = mx & my;
+        let (alpha, beta) = if missing & ALPHA != 0 {
+            (real(1.0), real(1.0))
+        } else {
+            paired(real(a.alpha()), real(b.alpha()), mx & ALPHA != 0, my & ALPHA != 0)
+        };
+        let (y0, y2) = match space.hue_index() {
+            Some(0) => (arc(x0, y0, hue), y2),
+            Some(_) => (y0, arc(x2, y2, hue)),
+            None => (y0, y2),
+        };
+        Mix {
+            space,
+            from: held_each([x0, x1, x2]),
+            to: held_each([y0, y1, y2]),
+            alphas: [held(alpha), held(beta)],
+            missing,
+        }
+    }
+
+    /// The color a part `t` of the way: 0 is `from`, 1 is `to`, both in the space of the mix. `t` may lie outside, and what
+    /// is mixed goes on; alpha and lightness are held to their ranges.
+    pub fn at(self, t: f64) -> Color {
+        let t = real(held(real(t)));
+        let (a, b) = (real(self.alphas[0]), real(self.alphas[1]));
+        let alpha = between(a + (b - a) * t, 0.0, 1.0);
+        // Colors are multiplied by alpha, mixed, and divided again. A hue is not.
+        let mixed = |i: Option<usize>, n: usize, x: f64, y: f64| {
+            let (x, y) = (real(x), real(y));
+            if i == Some(n) {
+                return turned(x + (y - x) * t);
+            }
+            let (x, y) = (x * a, y * b);
+            let part = x + (y - x) * t;
+            if alpha > real(0.0) { part / alpha } else { part }
+        };
+        let hue = self.space.hue_index();
+        let c = [
+            mixed(hue, 0, self.from[0], self.to[0]),
+            mixed(hue, 1, self.from[1], self.to[1]),
+            mixed(hue, 2, self.from[2], self.to[2]),
+        ];
+        let c = match self.space {
+            Space::Lab | Space::Lch => [between(c[0], 0.0, 100.0), c[1], c[2]],
+            Space::Oklab | Space::Oklch => [between(c[0], 0.0, 1.0), c[1], c[2]],
+            _ => c,
+        };
+        Color::made(self.space, c, alpha, self.missing)
+    }
+}

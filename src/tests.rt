@@ -1,0 +1,466 @@
+// Copyright 2026 The coral contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Tests of colors. The numbers that no rule gives by itself are those of coloraide 8.18, a program of another author.
+
+use super::css::{Component, Function, Syntax};
+use super::*;
+
+const SPACES: [Space; 15] = [
+    Space::Srgb, Space::LinearSrgb, Space::DisplayP3, Space::LinearDisplayP3, Space::A98Rgb, Space::ProphotoRgb, Space::Rec2020,
+    Space::XyzD50, Space::XyzD65, Space::Lab, Space::Lch, Space::Oklab, Space::Oklch, Space::Hsl, Space::Hwb,
+];
+
+/// How far apart two numbers are.
+fn gap(a: f64, b: f64) -> f64 {
+    real::held(real::real(a) - real::real(b)).abs()
+}
+
+fn is_near(a: f64, b: f64) -> bool {
+    gap(a, b) < 0.000000001
+}
+
+/// Whether the values of a color are these, alpha last.
+#[partial]
+fn has(color: Color, wanted: [f64; 4]) -> bool {
+    let mine = color.values();
+    is_near(mine[0], wanted[0]) && is_near(mine[1], wanted[1]) && is_near(mine[2], wanted[2]) && is_near(mine[3], wanted[3])
+}
+
+#[partial]
+fn srgb(red: f64, green: f64, blue: f64) -> Color {
+    Color::new(Space::Srgb, [red, green, blue])
+}
+
+#[partial]
+fn read(text: &str) -> Color {
+    match Color::parse(text) {
+        Ok(color) => color,
+        Err(error) => panic!("{text}: {error}"),
+    }
+}
+
+/// What a text is written as after it was read.
+#[partial]
+fn again(text: &str) -> String {
+    read(text).to_string()
+}
+
+/// Where a text is refused, and that the message has `why` in it.
+#[partial]
+fn refused(text: &str, why: &str) -> usize {
+    match Color::parse(text) {
+        Ok(color) => panic!("{text} is read as {color}"),
+        Err(error) => {
+            assert!(error.to_string().contains(why), "{text}: {error}");
+            error.position().unwrap()
+        }
+    }
+}
+
+// ---- Spaces
+
+#[test]
+#[partial]
+fn a_color_goes_into_every_space() {
+    let wanted = [
+        [1.0, 0.5, 0.25],
+        [1.0, 0.21404114048223255, 0.050876088171556789],
+        [0.93596295432167154, 0.52724457112560363, 0.31119010848334538],
+        [0.86046241140971025, 0.24013041515374034, 0.078902353659001612],
+        [0.89113791486019378, 0.49610369844871738, 0.27310461943118225],
+        [0.75785672839016804, 0.49959630499398511, 0.25604084522536036],
+        [0.8619462088223987, 0.57637304840837589, 0.35054352296108915],
+        [0.5257832855549941, 0.37902058977828035, 0.07103390066180254],
+        [0.49811071559027403, 0.36938738811373367, 0.093202762910115505],
+        [67.948367858982962, 46.631761200395303, 56.427413904974678],
+        [67.948367858982962, 73.202282701115422, 50.429584493110291],
+        [0.73413331809912052, 0.12254695958754108, 0.12223444228284652],
+        [0.73413331809912052, 0.17308673023761517, 44.926849373694147],
+        [20.0, 1.0, 0.625],
+        [20.0, 0.25, 0.0],
+    ];
+    let color = srgb(1.0, 0.5, 0.25);
+    for i in 0..15 {
+        let [a, b, c] = wanted[i];
+        assert!(has(color.to(SPACES[i]), [a, b, c, 1.0]), "{} {:?}", SPACES[i].name(), color.to(SPACES[i]).values());
+        assert!(has(Color::new(SPACES[i], wanted[i]).to(Space::Srgb), [1.0, 0.5, 0.25, 1.0]), "from {}", SPACES[i].name());
+    }
+}
+
+#[test]
+#[partial]
+fn dark_and_negative_channels_keep_to_the_curve() {
+    // The straight part of the curve, and its mirror image below 0.
+    assert!(has(srgb(0.02, -0.02, -0.5).to(Space::LinearSrgb), [0.02 / 12.92, -0.02 / 12.92, -0.21404114048223255, 1.0]));
+    assert!(has(Color::new(Space::LinearSrgb, [0.002, -0.002, -0.21404114048223255]).to(Space::Srgb), [0.02584, -0.02584, -0.5, 1.0]));
+    // Lab's curve has a straight part, too: this is 24389/27 of the light, over 100.
+    assert!(is_near(Color::new(Space::XyzD50, [0.0, 0.001, 0.0]).to(Space::Lab).values()[0], 0.9032962962962963));
+    assert!(is_near(Color::new(Space::Lab, [0.9032962962962963, 0.0, 0.0]).to(Space::XyzD50).values()[1], 0.001));
+}
+
+#[test]
+#[partial]
+fn every_space_goes_there_and_back() {
+    for from in SPACES {
+        for to in SPACES {
+            let color = srgb(0.2, 0.6, 0.35).to(from);
+            let (here, back) = (color.values(), color.to(to).to(from).values());
+            for i in 0..4 {
+                assert!(gap(here[i], back[i]) < 0.0000001, "{} {}", from.name(), to.name());
+            }
+        }
+    }
+}
+
+#[test]
+#[partial]
+fn a_gray_has_no_saturation_and_no_hue() {
+    for v in [0.0, 0.000001, 0.3, 0.5, 0.999999, 1.0] {
+        for by in [Space::Srgb, Space::Oklab, Space::Lab, Space::XyzD65] {
+            let hsl = srgb(v, v, v).to(by).to(Space::Hsl).values();
+            assert!(hsl[0] == 0.0 && hsl[1] == 0.0 && gap(hsl[2], v) < 0.0001);
+        }
+    }
+    assert!(has(srgb(0.3, 0.3, 0.3).to(Space::Hwb), [0.0, 0.3, 0.7, 1.0]));
+}
+
+#[test]
+#[partial]
+fn hsl_goes_past_the_gamut() {
+    assert!(has(Color::new(Space::Hsl, [120.0, 1.5, 0.5]).to(Space::Srgb), [-0.25, 1.25, -0.25, 1.0]));
+    assert!(has(srgb(1.2, 0.5, 0.1).to(Space::Hsl), [21.818181818181824, 1.5714285714285714, 0.65, 1.0]));
+    // White and black that are more than 1 together are a gray, white over their sum.
+    assert!(has(Color::new(Space::Hwb, [120.0, 0.9, 0.3]).to(Space::Srgb), [0.75, 0.75, 0.75, 1.0]));
+}
+
+#[test]
+#[partial]
+fn names_of_spaces() {
+    for space in SPACES {
+        assert!(Space::named(space.name()) == Some(space));
+    }
+    assert!(Space::named("XYZ") == Some(Space::XyzD65) && Space::named("Display-P3") == Some(Space::DisplayP3));
+    assert!(Space::named("srgb ") == None && Space::named("") == None);
+    assert!(Space::Hwb.hue_index() == Some(0) && Space::Oklch.hue_index() == Some(2) && Space::Lab.hue_index() == None);
+    assert!(Hue::named("LONGER") == Some(Hue::Longer) && Hue::named("long") == None);
+}
+
+// ---- Numbers and equality
+
+#[test]
+#[partial]
+fn numbers_are_kept_in_order() {
+    let nan = f64::NAN;
+    let color = Color::new(Space::Srgb, [nan, f64::INFINITY, -f64::INFINITY]);
+    assert!(color.values() == [0.0, 1000000000000000.0, -1000000000000000.0, 1.0]);
+    assert!(color.with_alpha(nan).values()[3] == 0.0 && color.with_alpha(7.0).values()[3] == 1.0);
+    assert!(Color::new(Space::Hsl, [-10.0, 1.0, 0.5]).values()[0] == 350.0);
+    assert!(Color::new(Space::Lch, [50.0, 1.0, 725.0]).values()[2] == 5.0);
+    assert!(Color::new(Space::Lch, [50.0, 1.0, -0.00000000000000000001]).values()[2] == 0.0);
+    // A zero is never negative, so equal colors are written alike.
+    assert!(srgb(-0.0, 0.0, 0.0).values()[0].to_bits() == 0);
+    // What is far out of range still gives numbers.
+    for space in SPACES {
+        for v in color.to(space).values() {
+            assert!(v.abs() <= 1000000000000000.0);
+        }
+        let _ = color.mapped_to(space);
+    }
+}
+
+#[test]
+#[partial]
+fn equal_colors_do_all_the_same() {
+    assert!(Color::rgb8(255, 0, 0) == read("red") && Color::rgb8(255, 0, 0) == read("#f00"));
+    assert!(Color::rgb8(255, 0, 0) != srgb(1.0, 0.0, 0.0) && srgb(1.0, 0.0, 0.0).as_legacy() == Color::rgb8(255, 0, 0));
+    assert!(srgb(1.0, 0.0, 0.0).to(Space::Hsl) != srgb(1.0, 0.0, 0.0));
+    assert!(srgb(0.0, 0.0, 0.0).without(0) != srgb(0.0, 0.0, 0.0));
+    assert!(srgb(0.0, 0.0, 0.0).with_alpha(0.5) != srgb(0.0, 0.0, 0.0));
+}
+
+#[test]
+#[partial]
+fn a_missing_component_is_none_and_counts_as_zero() {
+    let color = Color::new(Space::Lch, [50.0, 30.0, 40.0]).without(2);
+    assert!(color.components() == [Some(50.0), Some(30.0), None] && color.values() == [50.0, 30.0, 0.0, 1.0]);
+    assert!(color.to(Space::Lch).components()[2] == Some(0.0));
+    assert!(color.without(4) == color);
+    assert!(color.without(3).values()[3] == 0.0 && color.without(3).with_alpha(0.5).to_string() == "lch(50 30 none / 0.5)");
+}
+
+#[test]
+#[partial]
+fn legacy_stays_in_srgb_only() {
+    let red = Color::rgb8(255, 0, 0);
+    assert!(red.is_legacy() && red.to(Space::Hsl).is_legacy() && red.mapped_to(Space::Hwb).is_legacy() && red.with_alpha(0.5).is_legacy());
+    assert!(!red.to(Space::Oklab).is_legacy() && !red.to(Space::Oklab).to(Space::Srgb).is_legacy());
+    assert!(!red.without(0).is_legacy() && !red.carried_to(Space::Srgb).is_legacy());
+    assert!(!Mix::new(red, red, Space::Srgb, Hue::Shorter).at(0.5).is_legacy());
+    assert!(!red.to(Space::Oklab).as_legacy().is_legacy() && !red.without(0).as_legacy().is_legacy());
+}
+
+// ---- Gamut mapping
+
+#[test]
+#[partial]
+fn a_color_outside_loses_chroma() {
+    let red = Color::new(Space::DisplayP3, [1.0, 0.0, 0.0]);
+    assert!(!red.is_in_gamut(Space::Srgb) && red.is_in_gamut(Space::DisplayP3) && red.is_in_gamut(Space::Lab));
+    assert!(has(red.mapped_to(Space::Srgb), [1.0, 0.044569516204191924, 0.045931611140171268, 1.0]));
+    let green = Color::new(Space::Oklch, [0.7, 0.4, 150.0]);
+    assert!(has(green.mapped_to(Space::Srgb), [0.0, 0.76067848241853842, 0.2808184868480757, 1.0]));
+    assert!(has(green.mapped_to(Space::DisplayP3), [0.0, 0.78248403464522964, 0.19444582089187382, 1.0]));
+    assert!(has(green.mapped_to(Space::Srgb), green.mapped_to(Space::Hsl).to(Space::Srgb).values()));
+    assert!(green.mapped_to(Space::Oklab) == green.to(Space::Oklab));
+}
+
+#[test]
+#[partial]
+fn a_color_inside_stays() {
+    assert!(has(srgb(0.2, 0.4, 0.6).mapped_to(Space::Srgb), [0.2, 0.4, 0.6, 1.0]));
+    // The noise of a conversion is no color outside, and is cut.
+    let white = srgb(1.0, 1.0, 1.0).to(Space::Oklch).to(Space::Srgb);
+    assert!(white.is_in_gamut(Space::Srgb) && srgb(1.0000009, -0.0000009, 0.5).is_in_gamut(Space::Srgb));
+    assert!(!srgb(1.000002, 0.0, 0.5).is_in_gamut(Space::Srgb));
+    assert!(srgb(1.0000009, -0.0000009, 0.5).mapped_to(Space::Srgb).values() == [1.0, 0.0, 0.5, 1.0]);
+    // HSL is bounded as sRGB is.
+    let far = Color::new(Space::Hsl, [120.0, 1.5, 0.5]);
+    assert!(!far.is_in_gamut(Space::Hsl) && far.mapped_to(Space::Hsl).is_in_gamut(Space::Srgb));
+    // A gray keeps the hue that it was given.
+    assert!(Color::new(Space::Hsl, [120.0, 0.0, 0.5]).mapped_to(Space::Hsl).values()[0] == 120.0);
+}
+
+#[test]
+#[partial]
+fn past_the_ends_of_lightness_is_white_and_black() {
+    assert!(Color::new(Space::Oklch, [1.0, 0.3, 60.0]).to_rgb8() == [255, 255, 255, 255]);
+    assert!(Color::new(Space::Oklch, [0.0, 0.3, 60.0]).to_rgb8() == [0, 0, 0, 255]);
+    assert!(Color::new(Space::Lch, [100.0, 110.0, 60.0]).to_rgb8() == [255, 255, 255, 255]);
+}
+
+#[test]
+#[partial]
+fn bytes_come_back() {
+    for v in 0..=255u8 {
+        assert!(Color::rgb8(v, 255 - v, 7).to_rgb8() == [v, 255 - v, 7, 255]);
+        assert!(Color::rgb8(v, 255 - v, 7).to(Space::Oklch).to_rgb8() == [v, 255 - v, 7, 255]);
+    }
+    assert!(srgb(1.0, 0.0, 0.0).with_alpha(0.5).to_rgb8() == [255, 0, 0, 128]);
+}
+
+// ---- Mixing
+
+#[test]
+#[partial]
+fn a_mix_is_multiplied_by_alpha_but_for_the_hue() {
+    let (red, blue) = (srgb(1.0, 0.0, 0.0), srgb(0.0, 0.0, 1.0).with_alpha(0.5));
+    assert!(has(Mix::new(red, blue, Space::Srgb, Hue::Shorter).at(0.25), [0.8571428571428571, 0.0, 0.14285714285714285, 0.875]));
+    assert!(has(Mix::new(red, blue, Space::Oklab, Hue::Shorter).at(0.25), [0.60282084310043005, 0.18810306219812109, 0.063364214043704611, 0.875]));
+    assert!(has(Mix::new(red, blue, Space::Oklch, Hue::Shorter).at(0.25), [0.60282084310043005, 0.26561631592380691, 357.93841586381342, 0.875]));
+    assert!(has(Mix::new(red, blue, Space::Oklch, Hue::Longer).at(0.25), [0.60282084310043005, 0.26561631592380691, 87.938415863813418, 0.875]));
+}
+
+#[partial]
+fn hue_between(from: f64, to: f64, hue: Hue) -> f64 {
+    let color = |h: f64| Color::new(Space::Hsl, [h, 1.0, 0.5]);
+    Mix::new(color(from), color(to), Space::Hsl, hue).at(0.5).values()[0]
+}
+
+#[test]
+#[partial]
+fn the_four_ways_round() {
+    assert!(is_near(hue_between(40.0, 60.0, Hue::Shorter), 50.0) && is_near(hue_between(350.0, 30.0, Hue::Shorter), 10.0));
+    assert!(is_near(hue_between(40.0, 60.0, Hue::Longer), 230.0) && is_near(hue_between(350.0, 30.0, Hue::Longer), 190.0));
+    assert!(is_near(hue_between(60.0, 40.0, Hue::Increasing), 230.0) && is_near(hue_between(40.0, 60.0, Hue::Increasing), 50.0));
+    assert!(is_near(hue_between(40.0, 60.0, Hue::Decreasing), 230.0) && is_near(hue_between(60.0, 40.0, Hue::Decreasing), 50.0));
+    // Equal hues go once round by the longer arc, and stay by the others.
+    assert!(is_near(hue_between(40.0, 40.0, Hue::Longer), 220.0) && is_near(hue_between(40.0, 40.0, Hue::Shorter), 40.0));
+}
+
+#[test]
+#[partial]
+fn a_missing_component_is_taken_from_the_other_color() {
+    let a = Color::new(Space::Oklch, [0.4, 0.1, 30.0]);
+    let b = Color::new(Space::Oklch, [0.8, 0.2, 90.0]);
+    let half = |a: Color, b: Color| Mix::new(a, b, Space::Oklch, Hue::Shorter).at(0.5);
+    assert!(has(half(a.without(0), b), [0.8, 0.15, 60.0, 1.0]) && has(half(a, b.without(2)), [0.6, 0.15, 30.0, 1.0]));
+    // None in both stays none.
+    assert!(half(a.without(1), b.without(1)).components()[1] == None);
+    // So does alpha, which then counts as 1.
+    assert!(has(half(a.without(3), b.with_alpha(0.5)), [0.6, 0.15, 60.0, 0.5]));
+    let none = half(a.without(3), b.without(3));
+    assert!(none.values() == [0.6000000000000001, 0.15000000000000002, 60.0, 0.0] && none.to_string() == "oklch(0.6 0.15 60 / none)");
+}
+
+#[test]
+#[partial]
+fn what_is_missing_is_carried_to_another_space() {
+    let missing = |color: Color, space: Space| color.carried_to(space).components().map(|c| c.is_none());
+    let lch = Color::new(Space::Lch, [50.0, 30.0, 40.0]);
+    assert!(missing(lch.without(2), Space::Oklch) == [false, false, true] && missing(lch.without(2), Space::Hsl) == [true, false, false]);
+    assert!(missing(lch.without(0), Space::Oklab) == [true, false, false] && missing(lch.without(1), Space::Lab) == [false, false, false]);
+    // Chroma and hue together are what a and b are.
+    assert!(missing(lch.without(1).without(2), Space::Oklab) == [false, true, true]);
+    assert!(missing(Color::new(Space::Lab, [50.0, 1.0, 1.0]).without(1).without(2), Space::Oklch) == [false, true, true]);
+    assert!(missing(srgb(0.1, 0.5, 0.9).without(1), Space::DisplayP3) == [false, true, false]);
+    assert!(lch.without(3).carried_to(Space::Oklab).without(3) == lch.without(3).carried_to(Space::Oklab));
+}
+
+#[test]
+#[partial]
+fn a_gray_loses_its_hue_where_it_is_converted() {
+    let gray = srgb(0.5, 0.5, 0.5);
+    assert!(gray.carried_to(Space::Oklch).components()[2] == None && gray.carried_to(Space::Lch).components()[2] == None);
+    assert!(gray.carried_to(Space::Hsl).components()[0] == None && gray.carried_to(Space::Hwb).components()[0] == None);
+    // In its own space it keeps the one it was given.
+    let own = Color::new(Space::Oklch, [0.5, 0.0, 120.0]);
+    assert!(own.carried_to(Space::Oklch) == own);
+    // So red and white mix without a turn of the hue.
+    let mixed = Mix::new(srgb(1.0, 0.0, 0.0), srgb(1.0, 1.0, 1.0), Space::Hsl, Hue::Shorter).at(0.5);
+    assert!(has(mixed, [0.0, 0.5, 0.75, 1.0]));
+}
+
+#[test]
+#[partial]
+fn past_the_ends_alpha_and_lightness_are_held() {
+    let (a, b) = (Color::new(Space::Oklab, [0.5, 0.1, 0.0]), Color::new(Space::Oklab, [0.9, 0.2, 0.0]).with_alpha(0.5));
+    let mix = Mix::new(a, b, Space::Oklab, Hue::Shorter);
+    // Alpha would be -0.5, and is 0: the components stay as they are multiplied. Lightness would be -0.15.
+    assert!(has(mix.at(3.0), [0.35, 0.1, 0.0, 0.0]));
+    assert!(has(mix.at(-1.0), [0.55, 0.1, 0.0, 1.0]));
+    assert!(has(Mix::new(a, b.with_alpha(1.0), Space::Oklab, Hue::Shorter).at(2.0), [1.0, 0.3, 0.0, 1.0]));
+    assert!(has(mix.at(f64::NAN), [0.5, 0.1, 0.0, 1.0]));
+}
+
+// ---- Text
+
+#[test]
+#[partial]
+fn hex_codes() {
+    assert!(read("#1a2") == Color::rgb8(17, 170, 34) && read("#1A2b3C") == Color::rgb8(26, 43, 60));
+    assert!(again("#f008") == "rgba(255, 0, 0, 0.533)" && again("#ff000080") == "rgba(255, 0, 0, 0.5)");
+    assert!(again("#0000001a") == "rgba(0, 0, 0, 0.1)" && again("#000000ff") == "rgb(0, 0, 0)" && again("#00000001") == "rgba(0, 0, 0, 0.004)");
+    for text in ["#", "#1", "#12", "#12345", "#1234567", "#123456789", "#12g", "#ffé"] {
+        assert!(refused(text, "hex") == 0);
+    }
+    for v in 0..=255u8 {
+        assert!(read(format!("#000000{v:02x}").as_str()).to_rgb8()[3] == v);
+    }
+}
+
+#[test]
+#[partial]
+fn names() {
+    assert!(names::NAMES.len() == 148);
+    assert!(read("AliceBlue") == Color::rgb8(240, 248, 255) && read("yellowgreen") == Color::rgb8(154, 205, 50));
+    assert!(read("RebeccaPurple") == Color::rgb8(102, 51, 153) && read("grey") == read("gray"));
+    assert!(read("transparent") == Color::rgb8(0, 0, 0).with_alpha(0.0) && Color::named(" red") == None);
+    assert!(refused("reds", "no color has this name") == 0 && refused("", "no color") == 0 && refused("  ", "no color") == 2);
+    assert!(refused("currentColor", "where it is used") == 0 && refused("ButtonText", "where it is used") == 0);
+}
+
+#[test]
+#[partial]
+fn rgb_and_hsl_and_hwb() {
+    assert!(again("rgb(1, 2.5, 300)") == "rgb(1, 2.5, 255)" && again("rgba(10% 20% 300%)") == "rgb(25.5, 51, 255)");
+    assert!(again("RGB(255 0% 0 / 50%)") == "rgba(255, 0, 0, 0.5)" && again("rgb(0,0,0,2)") == "rgb(0, 0, 0)");
+    assert!(again("hsl(120, 100%, 25%)") == "rgb(0, 127.5, 0)" && again("hsla(120deg 100 25 / .5)") == "rgba(0, 127.5, 0, 0.5)");
+    // More than 100% saturation is kept, and shown held to the gamut.
+    assert!(again("hsl(120 150% 50%)") == "rgb(0, 255, 0)" && read("hsl(120 150% 50%)").values()[1] == 1.5);
+    assert!(read("hsl(120 -5% 50%)").values()[1] == 0.0);
+    assert!(again("hwb(120 20% 40%)") == "rgb(51, 153, 51)" && again("hwb(0 150% 50%)") == "rgb(170, 170, 170)");
+    // With a none they are not written as rgb().
+    assert!(again("rgb(none 0 0)") == "color(srgb none 0 0)" && again("hsl(120 none 50%)") == "hsl(120 none 50%)");
+    assert!(again("hwb(120 20% 40% / none)") == "hwb(120 20% 40% / none)");
+}
+
+#[test]
+#[partial]
+fn the_other_functions() {
+    assert!(again("lab(50% 100% -50%)") == "lab(50 125 -62.5)" && again("lab(150 0 0)") == "lab(100 0 0)");
+    assert!(again("lch(50 100% 0.5turn / 25%)") == "lch(50 150 180 / 0.25)" && again("lch(50 -5 400)") == "lch(50 0 40)");
+    assert!(again("oklab(50% 100% -0.1)") == "oklab(0.5 0.4 -0.1)" && again("oklch(-1 50% 30)") == "oklch(0 0.2 30)");
+    assert!(again("color(display-p3 1.5 -20% none)") == "color(display-p3 1.5 -0.2 none)");
+    assert!(again("color(xyz 0.1 0.2 0.3)") == "color(xyz-d65 0.1 0.2 0.3)" && again("color(SRGB 1 0 0)") == "color(srgb 1 0 0)");
+    assert!(refused("color(lab 1 0 0)", "no such space") == 6 && refused("color(1 0 0)", "no such space") == 6);
+}
+
+#[test]
+#[partial]
+fn numbers_end_where_css_ends_them() {
+    assert!(read("rgb(1 2.5.5)") == read("rgb(1, 2.5, 0.5)") && read("rgb(1+2+3)") == read("rgb(1 2 3)"));
+    assert!(read("hsl(9 5%5%)") == read("hsl(9 5% 5%)") && read("rgb(1e2 1E+1 100e-1)") == read("rgb(100 10 10)"));
+    assert!(read("rgb(+.5 0 0/1)") == read("rgb(0.5 0 0)") && read("rgb(1/**/2 3)") == read("rgb(1 2 3)"));
+    assert!(refused("rgb(1. 2 3)", "a number") == 5 && refused("rgb(1e 2 3)", "unit") == 5 && refused("rgb(inf 2 3)", "a number") == 4);
+    assert!(refused("rgb(1px 2 3)", "unit") == 5 && refused("rgb(- 2 3)", "a number") == 4 && refused("rgb(1e400a 2 3)", "unit") == 9);
+    // Too large is the largest, and as a hue none.
+    assert!(read("color(srgb 1e999 -1e999 0)").values() == [1000000000000000.0, -1000000000000000.0, 0.0, 1.0]);
+    assert!(read("lch(50 10 1e999)").values()[2] == 0.0 && read("lch(50 10 1e999deg)").values()[2] == 0.0);
+}
+
+#[test]
+#[partial]
+fn hues_have_units() {
+    let hue = |text: &str| read(text).values()[0];
+    assert!(is_near(hue("hsl(100grad 50% 50%)"), 90.0) && is_near(hue("hsl(-0.25TURN 50% 50%)"), 270.0));
+    assert!(is_near(hue("hsl(3.141592653589793rad 50% 50%)"), 180.0) && is_near(hue("hsl(-10 50% 50%)"), 350.0));
+    assert!(refused("hsl(50% 50% 50%)", "percentage") == 4 && refused("lch(50 10 5%)", "percentage") == 10);
+    assert!(refused("rgb(1deg 2 3)", "angle") == 4 && refused("rgb(1 2 3 / 1deg)", "angle") == 12);
+}
+
+#[test]
+#[partial]
+fn commas() {
+    assert!(read("rgb( 1 ,2, 3 )") == read("rgb(1 2 3)") && read("hsl(1deg,2%,3%,4%)") == read("hsl(1 2% 3% / 0.04)"));
+    assert!(refused("rgb(1, none, 3)", "none") == 7 && refused("rgb(1, 2, 3, none)", "none") == 13);
+    assert!(refused("rgb(1, 2%, 3)", "three numbers") == 7 && refused("rgb(1, 2, 3%)", "three numbers") == 10);
+    assert!(refused("hsl(1, 2, 3%)", "percentages") == 7 && refused("hsl(1, 2%, 3)", "percentages") == 11);
+    assert!(refused("lab(1, 2, 3)", "no commas") == 4 && refused("hwb(1, 2%, 3%)", "no commas") == 4);
+    assert!(refused("rgb(1, 2 3)", "commas") == 9 && refused("rgb(1 2, 3)", "commas") == 7);
+    assert!(refused("rgb(1, 2, 3 / 1)", "commas") == 12 && refused("rgb(1 2 3, 1)", "commas") == 9);
+}
+
+#[test]
+#[partial]
+fn the_ends_of_the_text() {
+    assert!(read(" /* a */ red /**/\t\n") == read("red") && read("rgb(/* a */1 2 3/**/)") == read("rgb(1 2 3)"));
+    assert!(refused("red blue", "after") == 4 && refused("rgb(1 2 3) x", "after") == 11 && refused("#fff;", "after") == 4);
+    assert!(refused("rgb(1 2 3", "parenthesis") == 9 && refused("rgb(1 2", "parenthesis") == 7 && refused("rgb(1 2 3 /", "parenthesis") == 11);
+    assert!(refused("rgb(1 2)", "too few") == 7 && refused("rgb()", "too few") == 4 && refused("rgb(1 2 3 4)", "too many") == 10);
+    assert!(refused("red /* a", "comment") == 4 && refused("/*/", "comment") == 0);
+    assert!(refused("rgb (1 2 3)", "no color") == 0 && refused("\\72 ed", "backslash") == 0 && refused("r\\65 d", "backslash") == 1);
+    assert!(refused("rgb(calc(1) 2 3)", "math") == 4 && refused("rgb(from red r g b)", "reads CSS") == 4);
+    assert!(refused("color-mix(in lab, red, blue)", "reads CSS") == 0 && refused("rgbx(1 2 3)", "no color function") == 0);
+    assert!(refused("é", "no color") == 0 && "blue".parse::<Color>() == Ok(Color::rgb8(0, 0, 255)));
+}
+
+#[test]
+#[partial]
+fn writing() {
+    assert!(srgb(1.0, 0.5, 0.0).to_string() == "color(srgb 1 0.5 0)" && Color::rgb8(1, 2, 3).to_string() == "rgb(1, 2, 3)");
+    // An HSL color that was not given as one, and has no none, is written as sRGB.
+    assert!(srgb(1.0, 0.0, 0.0).to(Space::Hsl).to_string() == "color(srgb 1 0 0)");
+    assert!(Color::rgb8(255, 0, 0).to(Space::Hsl).to_string() == "rgb(255, 0, 0)");
+    let color = Color::new(Space::Lab, [12.3456785, -0.0000001, 100.0]).with_alpha(0.1 + 0.2);
+    assert!(color.to_string() == "lab(12.345678 0 100 / 0.3)" || color.to_string() == "lab(12.345679 0 100 / 0.3)");
+    assert!(Color::new(Space::Srgb, [1e300, 1e-300, 1000.0]).to_string() == "color(srgb 1000000000000000 0 1000)");
+}
+
+#[test]
+#[partial]
+fn arguments_without_text() {
+    let number = |n: f64| Component::Number(n);
+    let rgb = [number(300.0), number(-5.0), Component::Percentage(50.0)];
+    let made = |syntax: Syntax| Color::from_css(Function::Rgb, rgb, Some(number(0.5)), syntax);
+    assert!(made(Syntax::Spaces).unwrap().to_string() == "rgba(255, 0, 127.5, 0.5)");
+    // A relative color is not held to the gamut, and is not legacy.
+    assert!(made(Syntax::Relative).unwrap().to_string() == "color(srgb 1.176471 -0.019608 0.5 / 0.5)");
+    let error = made(Syntax::Commas).unwrap_err();
+    assert!(error.position() == None && error.to_string() == "between commas, rgb() takes three numbers or three percentages");
+    let hwb = [Component::Degrees(0.0), Component::Percentage(-20.0), number(0.0)];
+    assert!(has(Color::from_css(Function::Hwb, hwb, None, Syntax::Relative).unwrap(), [0.0, -0.2, 0.0, 1.0]));
+    assert!(Color::from_css(Function::Color(Space::Hsl), rgb, None, Syntax::Spaces).is_err());
+    let nans = [number(f64::NAN), Component::Missing, Component::Degrees(f64::NAN)];
+    assert!(Color::from_css(Function::Lch, nans, None, Syntax::Spaces).unwrap().components() == [Some(0.0), None, Some(0.0)]);
+}

@@ -1,0 +1,11 @@
+-- Copyright 2026 The coral contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the functions may do beside giving their results, and what is promised of their numbers.
+
+pub mod Allows
+pub mod Numbers
+pub mod Text
+pub from Numbers use AreNumbers
+pub from Text use any_text
+pub use Rattle.core.specs.Numbers.F64 as f64

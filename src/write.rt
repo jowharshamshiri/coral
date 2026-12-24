@@ -1,0 +1,87 @@
+// Copyright 2026 The coral contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Writing a color as CSS does (CSS Color 4, section 15).
+
+use std::fmt::{self, Display, Formatter};
+use std::string::String;
+
+use crate::color::ALPHA;
+use crate::convert::convert;
+use crate::real::{Real, between, held, real};
+use crate::{Color, Space};
+
+/// CSS text: `rgb(...)` for a color that was given so, else the function of its space. Six decimals at most.
+impl Display for Color {
+    // It never fails. What the text is, no proof says.
+    ghost shows = { λ _. Some specs.any_text };
+
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(&written(*self))
+    }
+}
+
+fn written(color: Color) -> String {
+    let mut out = String::new();
+    let space = color.space();
+    let missing = color.missing();
+    if color.is_legacy() {
+        let c = convert(space, color.reals(), Space::Srgb);
+        let is_opaque = color.alpha() >= 1.0;
+        out.push_str(if is_opaque { "rgb(" } else { "rgba(" });
+        for (i, v) in c.iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            push_number(&mut out, between(*v, 0.0, 1.0) * real(255.0));
+        }
+        if !is_opaque {
+            out.push_str(", ");
+            push_number(&mut out, real(color.alpha()));
+        }
+        out.push_str(")");
+        return out;
+    }
+    // CSS has no hsl() or hwb() of its own but for the sake of a "none".
+    let is_plain = space.may_be_legacy() && missing == 0;
+    let shown = if is_plain { Space::Srgb } else { space };
+    let c = convert(space, color.reals(), shown);
+    let is_function = matches!(
+        shown,
+        Space::Hsl | Space::Hwb | Space::Lab | Space::Lch | Space::Oklab | Space::Oklch
+    );
+    if !is_function {
+        out.push_str("color(");
+    }
+    out.push_str(shown.name());
+    out.push_str(if is_function { "(" } else { " " });
+    let has_percentages = matches!(shown, Space::Hsl | Space::Hwb);
+    for (i, (v, bit)) in [(c[0], 1u8), (c[1], 2u8), (c[2], 4u8)].iter().enumerate() {
+        if i > 0 {
+            out.push_str(" ");
+        }
+        if missing & *bit != 0 {
+            out.push_str("none");
+        } else if i > 0 && has_percentages {
+            push_number(&mut out, *v * real(100.0));
+            out.push_str("%");
+        } else {
+            push_number(&mut out, *v);
+        }
+    }
+    if missing & ALPHA != 0 {
+        out.push_str(" / none");
+    } else if color.alpha() < 1.0 {
+        out.push_str(" / ");
+        push_number(&mut out, real(color.alpha()));
+    }
+    out.push_str(")");
+    out
+}
+
+/// A number with six decimals at most, without zeros at their end, and never `-0`.
+fn push_number(out: &mut String, v: Real) {
+    let text = format!("{:.6}", held(v));
+    let short = text.trim_end_matches('0').trim_end_matches('.');
+    out.push_str(if short == "-0" { "0" } else { short });
+}

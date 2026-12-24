@@ -1,0 +1,66 @@
+// Copyright 2026 The coral contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Arithmetic in the middle of a computation, which may give a NaN, and the number at its end, which is none.
+
+use core::num::MaybeNan;
+
+/// A number in the middle of a computation. No operation on it can fail.
+pub(crate) type Real = MaybeNan<f64>;
+pub(crate) type Triple = [f64; 3];
+pub(crate) type Reals = [Real; 3];
+
+/// The largest size of a number in a color.
+const LARGEST: f64 = 1000000000000000.0;
+const LEAST: f64 = -1000000000000000.0;
+
+pub(crate) fn real(value: f64) -> Real {
+    MaybeNan::new(value)
+}
+
+/// The number that a computation gave: at most `LARGEST` in size, 0 for a NaN, and never -0.
+pub(crate) fn held(value: Real) -> f64
+    ensures { specs.f64.is_nan result ≡ false }
+{
+    let number = f64::from_bits((value + real(0.0)).to_bits());
+    if number > LARGEST {
+        LARGEST
+    } else if number < LEAST {
+        LEAST
+    } else if number == number {
+        number
+    } else {
+        0.0
+    }
+}
+
+pub(crate) fn held_each(v: Reals) -> Triple {
+    [held(v[0]), held(v[1]), held(v[2])]
+}
+
+pub(crate) fn reals(v: Triple) -> Reals {
+    [real(v[0]), real(v[1]), real(v[2])]
+}
+
+/// `value` held from `least` to `most`.
+pub(crate) fn between(value: Real, least: f64, most: f64) -> Real {
+    value.max(real(least)).min(real(most))
+}
+
+/// `size` to a power. `size` is not negative.
+pub(crate) fn power(size: Real, exponent: f64) -> Real {
+    real(held(size).powf(exponent))
+}
+
+/// The cube root, of the same sign.
+pub(crate) fn cube_root(value: Real) -> Real {
+    real(held(value).cbrt())
+}
+
+/// A hue from 0 to below 360 degrees.
+pub(crate) fn turned(hue: Real) -> Real {
+    let rest = real(held(hue)) % real(360.0);
+    let up = if rest < real(0.0) { rest + real(360.0) } else { rest };
+    // What is a hair below 0 rounds up to 360.
+    if up >= real(360.0) { real(0.0) } else { up }
+}
