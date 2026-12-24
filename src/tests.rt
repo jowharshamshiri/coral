@@ -236,6 +236,8 @@ fn a_color_inside_stays() {
 fn past_the_ends_of_lightness_is_white_and_black() {
     assert!(Color::new(Space::Oklch, [1.0, 0.3, 60.0]).to_rgb8() == [255, 255, 255, 255]);
     assert!(Color::new(Space::Oklch, [0.0, 0.3, 60.0]).to_rgb8() == [0, 0, 0, 255]);
+    // Exactly, and not as near as the search would come.
+    assert!(Color::new(Space::Oklch, [0.0, 0.3, 60.0]).mapped_to(Space::Srgb).values() == [0.0, 0.0, 0.0, 1.0]);
     assert!(Color::new(Space::Lch, [100.0, 110.0, 60.0]).to_rgb8() == [255, 255, 255, 255]);
 }
 
