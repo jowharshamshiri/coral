@@ -102,6 +102,11 @@ impl Color {
         [kept(1, self.components[0]), kept(2, self.components[1]), kept(4, self.components[2])]
     }
 
+    /// Alpha, `None` if it is "none". `values()[3]` is the same number, but 0 for "none".
+    pub fn alpha(self) -> Option<f64> {
+        if self.missing & ALPHA != 0 { None } else { Some(self.alpha) }
+    }
+
     /// The components and alpha, 0 for those that are "none".
     pub fn values(self) -> [f64; 4]
         ensures { specs.AreNumbers result }
@@ -118,7 +123,8 @@ impl Color {
         self.missing
     }
 
-    pub(crate) fn alpha(self) -> f64 {
+    /// Alpha, 0 if it is "none".
+    pub(crate) fn opacity(self) -> f64 {
         self.alpha
     }
 

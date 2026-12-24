@@ -27,6 +27,29 @@ pub enum Function {
     Color(Space),
 }
 
+impl Function {
+    /// The function of a CSS name such as `hsla`, in upper or lower case. Not of `color`, which needs the name of a space, too.
+    pub fn named(name: &str) -> Option<Function> {
+        let known: [(&str, Function); 9] = [
+            ("rgb", Function::Rgb),
+            ("rgba", Function::Rgb),
+            ("hsl", Function::Hsl),
+            ("hsla", Function::Hsl),
+            ("hwb", Function::Hwb),
+            ("lab", Function::Lab),
+            ("lch", Function::Lch),
+            ("oklab", Function::Oklab),
+            ("oklch", Function::Oklch),
+        ];
+        for (text, function) in known.iter() {
+            if name.eq_ignore_ascii_case(text) {
+                return Some(*function);
+            }
+        }
+        None
+    }
+}
+
 /// An argument of a color function. A NaN is taken as 0, and an infinite number as the largest, but as a hue as 0.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Component {
@@ -446,7 +469,7 @@ impl<'a> Reader<'a> {
                 }
             }
         } else {
-            match function_named(name) {
+            match Function::named(name) {
                 Some(function) => function,
                 None => {
                     let problem = if is_one_of(name, &OF_COLORS) { Problem::Unsupported } else { Problem::Function };
@@ -598,26 +621,6 @@ fn held_or_infinite(v: Real) -> f64 {
 
 fn is_digit(byte: u8) -> bool {
     byte.is_ascii_digit()
-}
-
-fn function_named(name: &str) -> Option<Function> {
-    let known: [(&str, Function); 9] = [
-        ("rgb", Function::Rgb),
-        ("rgba", Function::Rgb),
-        ("hsl", Function::Hsl),
-        ("hsla", Function::Hsl),
-        ("hwb", Function::Hwb),
-        ("lab", Function::Lab),
-        ("lch", Function::Lch),
-        ("oklab", Function::Oklab),
-        ("oklch", Function::Oklch),
-    ];
-    for (text, function) in known.iter() {
-        if name.eq_ignore_ascii_case(text) {
-            return Some(*function);
-        }
-    }
-    None
 }
 
 /// The color of the digits of a hex code.

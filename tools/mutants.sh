@@ -117,6 +117,8 @@ mutant nan-kept numbers_are_kept_in_order real.rt '    } else if number == numbe
         number
     }'
 mutant negative-zero numbers_are_kept_in_order real.rt '(value + real(0.0)).to_bits()' 'value.to_bits()'
+mutant alpha-of-none a_missing_component_is_none_and_counts_as_zero color.rt 'if self.missing & ALPHA != 0 { None } else { Some(self.alpha) }' 'Some(self.alpha)'
+mutant function-name arguments_without_text css.rt '            ("rgba", Function::Rgb),' '            ("rgba", Function::Hsl),'
 mutant legacy-kept legacy_stays_in_srgb_only color.rt 'wanted && self.missing == 0 && self.space.may_be_legacy()' 'wanted && self.missing == 0'
 mutant legacy-equal equal_colors_do_all_the_same color.rt 'if wanted && self.missing == 0 && self.space.may_be_legacy() { Color { is_legacy: true, ..self } }' 'if false { self }'
 

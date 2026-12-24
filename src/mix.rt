@@ -109,7 +109,7 @@ impl Color {
     /// The color in another space as a mix there takes it: what is "none" stays so where `space` has a component of the
     /// same meaning, and the hue of a gray becomes "none". In its own space the components stay as they are.
     pub fn carried_to(self, space: Space) -> Color {
-        let alpha = real(self.alpha());
+        let alpha = real(self.opacity());
         if self.space() == space {
             return Color::made(space, self.reals(), alpha, self.missing());
         }
@@ -191,7 +191,7 @@ impl Mix {
         let (alpha, beta) = if missing & ALPHA != 0 {
             (real(1.0), real(1.0))
         } else {
-            paired(real(a.alpha()), real(b.alpha()), mx & ALPHA != 0, my & ALPHA != 0)
+            paired(real(a.opacity()), real(b.opacity()), mx & ALPHA != 0, my & ALPHA != 0)
         };
         let (y0, y2) = match space.hue_index() {
             Some(0) => (arc(x0, y0, hue), y2),

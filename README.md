@@ -63,6 +63,7 @@ impl Color {
 
     pub fn without(self, component: usize) -> Color;               // "none", see below
     pub fn components(self) -> [Option<f64>; 3];
+    pub fn alpha(self) -> Option<f64>;
     pub fn carried_to(self, space: Space) -> Color;
     pub fn is_legacy(self) -> bool;
     pub fn as_legacy(self) -> Color;
@@ -91,7 +92,7 @@ impl ColorError {
 }
 
 pub mod css {
-    pub enum Function { Rgb, Hsl, Hwb, Lab, Lch, Oklab, Oklch, Color(Space) }
+    pub enum Function { Rgb, Hsl, Hwb, Lab, Lch, Oklab, Oklch, Color(Space) }    // Function::named(&str)
     pub enum Component { Number(f64), Percentage(f64), Degrees(f64), Missing }
     pub enum Syntax { Commas, Spaces, Relative }
 }
@@ -149,9 +150,10 @@ color of sRGB is `color(srgb ...)`. So a color remembers it:
 
 It changes no number. Text has six decimals at most, and no exponent. HSL and HWB are written as sRGB, unless something is `none`.
 
-**`none`.** A component of CSS may be `none`: it says nothing, as the hue of a gray does. A mix takes it from the other color, and
-everything else reads it as 0. `carried_to` is the conversion that a mix makes: what is `none` stays so where the other space has a
-component of the same meaning, and the hue of what turns out to be a gray becomes `none`.
+**`none`.** A component of CSS, or alpha, may be `none`: it says nothing, as the hue of a gray does. A mix takes it from the other color, and
+everything else reads it as 0. `components` and `alpha` give `None` for it and `values` 0, so `alpha` tells an alpha of `none` from one of
+0. `without` makes a component or alpha `none`. `carried_to` is the conversion that a mix makes: what is `none` stays so where the other
+space has a component of the same meaning, and the hue of what turns out to be a gray becomes `none`.
 
 **For programs that read CSS themselves,** `from_css` has the rules of each function, apart from the text: hand it the arguments once
 `calc()` and units are resolved. `Syntax::Relative` is for a relative color, whose `rgb()` and `hwb()` are not held to the gamut.

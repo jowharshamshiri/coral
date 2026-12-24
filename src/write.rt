@@ -27,7 +27,7 @@ fn written(color: Color) -> String {
     let missing = color.missing();
     if color.is_legacy() {
         let c = convert(space, color.reals(), Space::Srgb);
-        let is_opaque = color.alpha() >= 1.0;
+        let is_opaque = color.opacity() >= 1.0;
         out.push_str(if is_opaque { "rgb(" } else { "rgba(" });
         for (i, v) in c.iter().enumerate() {
             if i > 0 {
@@ -37,7 +37,7 @@ fn written(color: Color) -> String {
         }
         if !is_opaque {
             out.push_str(", ");
-            push_number(&mut out, real(color.alpha()));
+            push_number(&mut out, real(color.opacity()));
         }
         out.push_str(")");
         return out;
@@ -71,9 +71,9 @@ fn written(color: Color) -> String {
     }
     if missing & ALPHA != 0 {
         out.push_str(" / none");
-    } else if color.alpha() < 1.0 {
+    } else if color.opacity() < 1.0 {
         out.push_str(" / ");
-        push_number(&mut out, real(color.alpha()));
+        push_number(&mut out, real(color.opacity()));
     }
     out.push_str(")");
     out

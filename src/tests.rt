@@ -186,6 +186,10 @@ fn a_missing_component_is_none_and_counts_as_zero() {
     assert!(color.components() == [Some(50.0), Some(30.0), None] && color.values() == [50.0, 30.0, 0.0, 1.0]);
     assert!(color.to(Space::Lch).components()[2] == Some(0.0));
     assert!(color.without(4) == color);
+    // An alpha of none is 0 as a number, and is told from an alpha of 0.
+    assert!(color.alpha() == Some(1.0) && color.without(3).alpha() == None && color.with_alpha(0.0).alpha() == Some(0.0));
+    assert!(color.without(3).with_alpha(0.5).alpha() == Some(0.5) && color.without(3).to(Space::Lab).alpha() == Some(0.0));
+    assert!(color.without(3).carried_to(Space::Lab).alpha() == None && read("rgb(1 2 3 / none)").alpha() == None);
     assert!(color.without(3).values()[3] == 0.0 && color.without(3).with_alpha(0.5).to_string() == "lch(50 30 none / 0.5)");
 }
 
@@ -462,6 +466,8 @@ fn arguments_without_text() {
     assert!(error.position() == None && error.to_string() == "between commas, rgb() takes three numbers or three percentages");
     let hwb = [Component::Degrees(0.0), Component::Percentage(-20.0), number(0.0)];
     assert!(has(Color::from_css(Function::Hwb, hwb, None, Syntax::Relative).unwrap(), [0.0, -0.2, 0.0, 1.0]));
+    assert!(Function::named("RGBA") == Some(Function::Rgb) && Function::named("hsla") == Some(Function::Hsl));
+    assert!(Function::named("oklch") == Some(Function::Oklch) && Function::named("color") == None && Function::named("rgb(") == None);
     assert!(Color::from_css(Function::Color(Space::Hsl), rgb, None, Syntax::Spaces).is_err());
     let nans = [number(f64::NAN), Component::Missing, Component::Degrees(f64::NAN)];
     assert!(Color::from_css(Function::Lch, nans, None, Syntax::Spaces).unwrap().components() == [Some(0.0), None, Some(0.0)]);

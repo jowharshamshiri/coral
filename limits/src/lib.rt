@@ -45,7 +45,7 @@ pub fn shown(color: Color, name: &str) -> ([f64; 4], [Option<f64>; 3], bool) {
         None => color.space(),
     };
     let has_hue = space.hue_index().is_some() || Hue::named(space.name()).is_some();
-    let is_fine = color.is_in_gamut(space) || color.is_legacy() || has_hue;
+    let is_fine = color.is_in_gamut(space) || color.is_legacy() || has_hue || color.alpha().is_none();
     (color.mapped_to(space).values(), color.components(), is_fine)
 }
 
@@ -60,7 +60,11 @@ pub fn from_tokens(text: &str) -> Result<Color, ColorError> {
     let first: Color = text.parse()?;
     let values = first.values();
     let arguments = [Component::Number(values[0]), Component::Percentage(values[1]), Component::Missing];
-    Color::from_css(Function::Color(Space::DisplayP3), arguments, None, Syntax::Relative)
+    let function = match Function::named(text) {
+        Some(function) => function,
+        None => Function::Color(Space::DisplayP3),
+    };
+    Color::from_css(function, arguments, None, Syntax::Relative)
 }
 
 pub fn written(color: Color) -> String {
