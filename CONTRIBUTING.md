@@ -17,7 +17,7 @@ You need rack, the project tool of RattleRack, and its toolchain 0.3.58. Before 
 rack lock && rack test        # every proof, and the tests
 conformance/run.sh            # the other program's colors
 (cd limits && ../tools/bazel.sh build //:limits)   # callers can prove their limits
-tools/mutants.sh FOLDER       # after a change of the tests: they still find 73 planted defects
+tools/mutants.sh FOLDER       # after a change of the tests: they still find 75 planted defects
 ```
 
 The can holds `rack.toml`, `src/`, `specs/`, `proofs/`, `NOTICE`, `README.md` and `LICENSE`: `rack can list` shows what is in it.

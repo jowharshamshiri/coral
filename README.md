@@ -7,13 +7,13 @@ into the range of a screen, and read and write them as CSS text. The numbers are
 use coral::{Color, Hue, Mix, Space};
 
 /// 256 colors from orange to a deep blue, as bytes for a screen: even to the eye, since they are mixed in Oklab.
-pub fn gradient() -> Vec<[u8; 4]> {
+pub fn gradient() -> [[u8; 4]; 256] {
     let orange = Color::rgb8(255, 140, 0);
     let blue = Color::new(Space::Oklch, [0.4, 0.15, 260.0]);
     let mix = Mix::new(orange, blue, Space::Oklab, Hue::Shorter);
-    let mut colors = Vec::new();
+    let mut colors = [[0; 4]; 256];
     for i in 0..=255u8 {
-        colors.push(mix.at(i as f64 / 255.0).to_rgb8());
+        colors[i as usize] = mix.at(i as f64 / 255.0).to_rgb8();
     }
     colors
 }
@@ -148,7 +148,7 @@ color of sRGB is `color(srgb ...)`. So a color remembers it:
 | Kept | `with_alpha`; `to` and `mapped_to` into `Srgb`, `Hsl` or `Hwb` |
 | Lost | `to` and `mapped_to` into another space; `without`, `carried_to`, `Mix::at` |
 
-It changes no number. Text has six decimals at most, and no exponent. HSL and HWB are written as sRGB, unless something is `none`.
+It changes no number. Text has six decimals at most, and no exponent; an alpha that rounds to 1 is left out. HSL and HWB are written as sRGB, unless something is `none`.
 
 **`none`.** A component of CSS, or alpha, may be `none`: it says nothing, as the hue of a gray does. A mix takes it from the other color, and
 everything else reads it as 0. `components` and `alpha` give `None` for it and `values` 0, so `alpha` tells an alpha of `none` from one of
@@ -171,10 +171,10 @@ space has a component of the same meaning, and the hue of what turns out to be a
 
 | | Claim |
 |---|---|
-| Every function and method | **Total**: it ends and never panics, for every input. That does not cover running out of memory or stack, nor the printing of errors. |
+| Every function and method | **Total**: it ends and never panics, for every input. That does not cover running out of memory or stack. |
 | Every index in them | **In bounds.** |
 | `Color::values` | **None of the four numbers is a NaN**, whatever the color was made of. |
-| `Display` of `Color` | Writing a color into a string never fails. |
+| `Display` of `Color` and of `ColorError` | Writing one into a string never fails. |
 | Every function and method | Does nothing beside giving its result but **allocate** (`specs/Allows.antt`): no file, clock or device. A crate that proves such a limit of itself can call them. |
 
 **Only tested:** that the colors are right, that hues, alpha and sizes are in their ranges, and what is read and written.

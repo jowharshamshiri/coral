@@ -27,7 +27,9 @@ fn written(color: Color) -> String {
     let missing = color.missing();
     if color.is_legacy() {
         let c = convert(space, color.reals(), Space::Srgb);
-        let is_opaque = color.opacity() >= 1.0;
+        // Asked of the text: what rounds to 1 is opaque.
+        let alpha = number(real(color.opacity()));
+        let is_opaque = alpha.as_str() == "1";
         out.push_str(if is_opaque { "rgb(" } else { "rgba(" });
         for (i, v) in c.iter().enumerate() {
             if i > 0 {
@@ -37,7 +39,7 @@ fn written(color: Color) -> String {
         }
         if !is_opaque {
             out.push_str(", ");
-            push_number(&mut out, real(color.opacity()));
+            out.push_str(&alpha);
         }
         out.push_str(")");
         return out;
@@ -69,19 +71,24 @@ fn written(color: Color) -> String {
             push_number(&mut out, *v);
         }
     }
+    let alpha = number(real(color.opacity()));
     if missing & ALPHA != 0 {
         out.push_str(" / none");
-    } else if color.opacity() < 1.0 {
+    } else if alpha.as_str() != "1" {
         out.push_str(" / ");
-        push_number(&mut out, real(color.opacity()));
+        out.push_str(&alpha);
     }
     out.push_str(")");
     out
 }
 
 /// A number with six decimals at most, without zeros at their end, and never `-0`.
-fn push_number(out: &mut String, v: Real) {
+fn number(v: Real) -> String {
     let text = format!("{:.6}", held(v));
     let short = text.trim_end_matches('0').trim_end_matches('.');
-    out.push_str(if short == "-0" { "0" } else { short });
+    String::from(if short == "-0" { "0" } else { short })
+}
+
+fn push_number(out: &mut String, v: Real) {
+    out.push_str(&number(v));
 }

@@ -149,6 +149,8 @@ mutant unclosed the_ends_of_the_text css.rt '        if self.is_at_end() {
         if self.peek(0) != b'
 mutant minus-zero writing write.rt 'if short == "-0" { "0" } else { short }' 'short'
 mutant decimals writing write.rt '{:.6}' '{:.7}'
+mutant rounded-alpha-legacy writing write.rt 'let is_opaque = alpha.as_str() == "1";' 'let is_opaque = color.opacity() >= 1.0;'
+mutant rounded-alpha writing write.rt 'else if alpha.as_str() != "1" {' 'else if color.opacity() < 1.0 {'
 mutant plain-hsl writing write.rt 'space.may_be_legacy() && missing == 0' 'false'
 mutant relative-held arguments_without_text css.rt 'let is_held = syntax != Syntax::Relative;' 'let is_held = true;'
 

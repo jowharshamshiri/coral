@@ -450,6 +450,11 @@ fn writing() {
     assert!(Color::rgb8(255, 0, 0).to(Space::Hsl).to_string() == "rgb(255, 0, 0)");
     let color = Color::new(Space::Lab, [12.3456785, -0.0000001, 100.0]).with_alpha(0.1 + 0.2);
     assert!(color.to_string() == "lab(12.345678 0 100 / 0.3)" || color.to_string() == "lab(12.345679 0 100 / 0.3)");
+    // An alpha that rounds to 1 is not written, and the largest that does not is.
+    let faint = |alpha: f64| Color::rgb8(1, 2, 3).with_alpha(alpha).to_string();
+    assert!(faint(0.9999999) == "rgb(1, 2, 3)" && faint(0.999999) == "rgba(1, 2, 3, 0.999999)");
+    let faint = |alpha: f64| srgb(1.0, 0.5, 0.0).with_alpha(alpha).to_string();
+    assert!(faint(0.9999999) == "color(srgb 1 0.5 0)" && faint(0.999999) == "color(srgb 1 0.5 0 / 0.999999)");
     assert!(Color::new(Space::Srgb, [1e300, 1e-300, 1000.0]).to_string() == "color(srgb 1000000000000000 0 1000)");
 }
 

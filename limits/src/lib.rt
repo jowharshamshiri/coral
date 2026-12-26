@@ -13,15 +13,20 @@ use coral::{Color, ColorError, Hue, Mix, Space};
 // The two examples of README.md.
 
 /// 256 colors from orange to a deep blue, as bytes for a screen: even to the eye, since they are mixed in Oklab.
-pub fn gradient() -> Vec<[u8; 4]> {
+pub fn gradient() -> [[u8; 4]; 256] {
     let orange = Color::rgb8(255, 140, 0);
     let blue = Color::new(Space::Oklch, [0.4, 0.15, 260.0]);
     let mix = Mix::new(orange, blue, Space::Oklab, Hue::Shorter);
-    let mut colors = Vec::new();
+    let mut colors = [[0; 4]; 256];
     for i in 0..=255u8 {
-        colors.push(mix.at(i as f64 / 255.0).to_rgb8());
+        colors[i as usize] = mix.at(i as f64 / 255.0).to_rgb8();
     }
     colors
+}
+
+/// The last color of the gradient: its length is known, so this index is in bounds.
+pub fn last() -> [u8; 4] {
+    gradient()[255]
 }
 
 /// `text` as a see-through color for a style sheet: "#ff8c00" gives "rgba(255, 140, 0, 0.6)".
@@ -65,6 +70,10 @@ pub fn from_tokens(text: &str) -> Result<Color, ColorError> {
         None => Function::Color(Space::DisplayP3),
     };
     Color::from_css(function, arguments, None, Syntax::Relative)
+}
+
+pub fn refused(error: ColorError) -> String {
+    error.to_string()
 }
 
 pub fn written(color: Color) -> String {

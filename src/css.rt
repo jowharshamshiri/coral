@@ -6,6 +6,7 @@
 
 use std::fmt::{self, Display, Formatter};
 use std::str::FromStr;
+use std::string::{String, ToString};
 
 use crate::color::ALPHA;
 use crate::real::{Real, between, held, real};
@@ -116,37 +117,49 @@ impl ColorError {
 }
 
 impl Display for ColorError {
-    #[partial]
+    // It writes some text, whatever the error, so writing it into a string never fails.
+    ghost shows = { λ _. Some specs.any_text };
+
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(match self.problem {
-            Problem::Empty => "there is no color",
-            Problem::HexCode => "a hex code has 3, 4, 6 or 8 hex digits",
-            Problem::Name => "no color has this name",
-            Problem::Context => "this color depends on where it is used",
-            Problem::Function => "this is no color function",
-            Problem::Unsupported => "this function needs a program that reads CSS",
-            Problem::Space => "color() has no such space",
-            Problem::Argument => "a number, a percentage, an angle or none should be here",
-            Problem::Unit => "the unit is not deg, grad, rad or turn",
-            Problem::Math => "math functions and var() need a program that reads CSS",
-            Problem::TooFew => "the function has too few arguments",
-            Problem::TooMany => "the function has too many arguments",
-            Problem::HuePercentage => "a hue is no percentage",
-            Problem::Angle => "only a hue is an angle",
-            Problem::Commas => "this function takes no commas",
-            Problem::CommaNone => "none cannot stand between commas",
-            Problem::CommaKinds => "between commas, rgb() takes three numbers or three percentages",
-            Problem::CommaPercentages => "between commas, the saturation and lightness of hsl() are percentages",
-            Problem::Separator => "the arguments have commas between all of them or none",
-            Problem::Unclosed => "the closing parenthesis is missing",
-            Problem::Comment => "the comment is not closed",
-            Problem::Escape => "escapes with a backslash are not read",
-            Problem::After => "there is something after the color",
-        })?;
-        match self.position {
-            Some(position) => write!(f, ", at position {position}"),
-            None => Ok(()),
-        }
+        f.write_str(&said(*self))
+    }
+}
+
+/// The sentence that an error prints as.
+fn said(error: ColorError) -> String {
+    let mut out = String::from(reason(error.problem));
+    if let Some(position) = error.position {
+        out.push_str(", at position ");
+        out.push_str(&position.to_string());
+    }
+    out
+}
+
+fn reason(problem: Problem) -> &'static str {
+    match problem {
+        Problem::Empty => "there is no color",
+        Problem::HexCode => "a hex code has 3, 4, 6 or 8 hex digits",
+        Problem::Name => "no color has this name",
+        Problem::Context => "this color depends on where it is used",
+        Problem::Function => "this is no color function",
+        Problem::Unsupported => "this function needs a program that reads CSS",
+        Problem::Space => "color() has no such space",
+        Problem::Argument => "a number, a percentage, an angle or none should be here",
+        Problem::Unit => "the unit is not deg, grad, rad or turn",
+        Problem::Math => "math functions and var() need a program that reads CSS",
+        Problem::TooFew => "the function has too few arguments",
+        Problem::TooMany => "the function has too many arguments",
+        Problem::HuePercentage => "a hue is no percentage",
+        Problem::Angle => "only a hue is an angle",
+        Problem::Commas => "this function takes no commas",
+        Problem::CommaNone => "none cannot stand between commas",
+        Problem::CommaKinds => "between commas, rgb() takes three numbers or three percentages",
+        Problem::CommaPercentages => "between commas, the saturation and lightness of hsl() are percentages",
+        Problem::Separator => "the arguments have commas between all of them or none",
+        Problem::Unclosed => "the closing parenthesis is missing",
+        Problem::Comment => "the comment is not closed",
+        Problem::Escape => "escapes with a backslash are not read",
+        Problem::After => "there is something after the color",
     }
 }
 
