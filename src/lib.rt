@@ -4,7 +4,7 @@
 //! Colors: the spaces they are given in, conversion between them, gamut mapping, mixing, and CSS text, as CSS Color
 //! Module Level 4 defines them. Every function ends and does not panic, and no component is ever a NaN.
 
-#![targets("x86_64-linux")]
+#![targets("x86_64-linux", "aarch64-macos")]
 #![total]
 
 mod color;

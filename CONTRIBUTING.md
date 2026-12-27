@@ -11,7 +11,7 @@
 | `limits/` | A crate that proves that it only allocates, and calls every public function of coral |
 | `tools/` | `bazel.sh`, which builds those two from this repository; `expected.py`, which writes `conformance/expected.txt`; `examples.py`; `mutants.sh`, which plants defects and checks that the tests find them |
 
-You need rack, the project tool of RattleRack, and its toolchain 0.3.58. Before a change is done:
+You need rack, the project tool of RattleRack, and its toolchain 0.27.376. Before a change is done:
 
 ```sh
 rack lock && rack test        # every proof, and the tests

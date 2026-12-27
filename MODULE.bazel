@@ -3,9 +3,9 @@
 
 module(name = "can.coral")
 
-bazel_dep(name = "rattle", version = "0.3.58")
+bazel_dep(name = "rattle", version = "0.27.376")
 local_path_override(
     module_name = "rattle",
     path = ".rack/toolchain/rattle",
 )
-# rack-generated sha256:b470ced89640a721ba15f3829465d5d257f16399246032665a3037a18ec7bc11
+# rack-generated sha256:7682f5e08e0bb7c44fcd1ab1e14bd9057896201dc38a3c8355bf3e39f4eacf10

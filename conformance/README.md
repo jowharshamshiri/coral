@@ -1,7 +1,7 @@
 # Conformance
 
 `run.sh` runs coral on what another program makes of the same colors, and fails if a number is too far off. It needs an
-installed Rattle toolchain 0.3.58.
+installed Rattle toolchain 0.27.376.
 
 `expected.txt` is from [coloraide](https://pypi.org/project/coloraide/8.18/) 8.18, a Python package of another author, which CSS Color 4
 itself names for its gamut mapping. `tools/expected.py` writes it, with colors of a fixed seed, and `SHA256SUMS` pins it.
